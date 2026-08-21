@@ -153,7 +153,7 @@ export class BenchmarkCoordinator {
         (event) => {
           if (event.type === "auto.run.started") autoRunId = AutoRunStartedPayloadSchema.parse(JSON.parse(event.payload)).autoRunId;
           eventPayloads.push(event.payload);
-          this.#dependencies.ledger.appendTrialEvent({ benchmarkId: run.id, trialId: trial.id, type: event.type, payload: event.payload });
+          if (!this.#dependencies.ledger.appendTrialEvent({ benchmarkId: run.id, trialId: trial.id, ownerToken, type: event.type, payload: event.payload })) throw new Error(`Trial ownership lost: ${trial.id}`);
         },
         signal,
       ).finally(() => {
@@ -221,7 +221,7 @@ export class BenchmarkCoordinator {
       const eventPayloads: string[] = [];
       const quality = await this.#dependencies.evaluator.evaluate({ task: run.task, verification: trial.verification, diffPatch: trial.diffPatch }, (event) => {
         eventPayloads.push(event.payload);
-        this.#dependencies.ledger.appendTrialEvent({ benchmarkId: run.id, trialId: trial.id, type: `evaluator.${event.type}`, payload: event.payload });
+        if (!this.#dependencies.ledger.appendTrialEvent({ benchmarkId: run.id, trialId: trial.id, ownerToken, type: `evaluator.${event.type}`, payload: event.payload })) throw new Error(`Trial ownership lost: ${trial.id}`);
       }, signal);
       const evaluatorMetrics = aggregateParticipantMetrics(eventPayloads, 1, this.#now() - startedMs);
       if (!this.#dependencies.ledger.completeEvaluation({ trialId: trial.id, ownerToken, quality, evaluatorMetrics, completedAt: this.#clock() })) throw new Error(`Trial ownership lost: ${trial.id}`);

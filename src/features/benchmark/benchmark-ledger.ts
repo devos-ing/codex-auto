@@ -28,7 +28,7 @@ export type BenchmarkLedger = {
   completeEvaluation(input: CompleteEvaluation): boolean;
   invalidateTrial(input: InvalidateTrial): boolean;
   updateAttempt(input: UpdateBenchmarkAttempt): boolean;
-  appendTrialEvent(input: AppendTrialEvent): void;
+  appendTrialEvent(input: AppendTrialEvent): boolean;
   listTrialEvents(trialId: string): BenchmarkEvent[];
   finishBenchmark(id: string, ownerToken: string, status: BenchmarkStatus): boolean;
 };

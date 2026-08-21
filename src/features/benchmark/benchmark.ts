@@ -204,11 +204,12 @@ export const UpdateBenchmarkAttemptSchema = z.object({
 export const AppendTrialEventSchema = z.object({
   benchmarkId: z.string().min(1),
   trialId: z.string().min(1),
+  ownerToken: z.string().min(1),
   type: z.string().min(1),
   payload: JsonPayloadSchema,
 });
 
-export const BenchmarkEventSchema = AppendTrialEventSchema.extend({
+export const BenchmarkEventSchema = AppendTrialEventSchema.omit({ ownerToken: true }).extend({
   id: z.number().int().positive(),
   createdAt: z.string().datetime(),
 });

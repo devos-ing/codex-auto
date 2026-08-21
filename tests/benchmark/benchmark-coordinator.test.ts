@@ -33,7 +33,7 @@ describe("BenchmarkCoordinator", () => {
       completeEvaluation(input) { const trial = trials.find((item) => item.id === input.trialId); if (trial === undefined || trial.verification === null) return false; trial.quality = input.quality; trial.evaluatorMetrics = input.evaluatorMetrics; trial.status = trial.verification.passed ? "passed" : "failed"; return true; },
       invalidateTrial(input) { const trial = trials.find((item) => item.id === input.trialId); if (trial === undefined) return false; trial.status = "invalid"; trial.error = input.error; trial.attempts[trial.attempts.length - 1] = input.attempt; trial.participantMetrics = input.attempt.participantMetrics; trial.verification = input.attempt.verification; trial.diffPatch = input.attempt.diffPatch; return true; },
       updateAttempt(input) { const trial = trials.find((item) => item.id === input.trialId); if (trial === undefined) return false; trial.attempts[trial.attempts.length - 1] = input.attempt; return true; },
-      appendTrialEvent: () => {},
+      appendTrialEvent: () => true,
       listTrialEvents: () => [],
       finishBenchmark(_id, _owner, status) { if (run === null) return false; run.status = status; return true; },
     };

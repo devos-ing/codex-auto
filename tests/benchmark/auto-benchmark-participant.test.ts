@@ -91,7 +91,7 @@ describe("AutoBenchmarkParticipant", () => {
     };
     const participant = new AutoBenchmarkParticipant(runLedger, new Orchestrator(runLedger, executor), events);
     const controller = new AbortController();
-    const pending = participant.run({ task: "task", worktreePath: "/candidate", baseCommit: "abc", trialId: trial.id, baseline: { model: "baseline", effort: "high" } }, (event) => benchmarkLedger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: event.type, payload: event.payload }), controller.signal);
+    const pending = participant.run({ task: "task", worktreePath: "/candidate", baseCommit: "abc", trialId: trial.id, baseline: { model: "baseline", effort: "high" } }, (event) => { benchmarkLedger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, ownerToken: "owner-a", type: event.type, payload: event.payload }); }, controller.signal);
     await Promise.resolve();
     controller.abort();
     await expect(pending).rejects.toThrow();

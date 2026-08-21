@@ -187,9 +187,9 @@ export class SqliteBenchmarkLedger implements BenchmarkLedger {
     const value = UpdateBenchmarkAttemptSchema.parse(input);
     return this.#database.query<void, [string, string, string]>(`UPDATE benchmark_trials SET attempt_json = ? WHERE id = ? AND EXISTS (SELECT 1 FROM benchmark_runs WHERE id = benchmark_trials.benchmark_id AND owner_token = ?)` ).run(JSON.stringify(this.#replaceAttempt(value.trialId, value.attempt)), value.trialId, value.ownerToken).changes === 1;
   }
-  appendTrialEvent(input: AppendTrialEvent): void {
+  appendTrialEvent(input: AppendTrialEvent): boolean {
     const value = AppendTrialEventSchema.parse(input);
-    this.#database.query<void, [string, string, string, string, string]>(`INSERT INTO benchmark_events(benchmark_id, trial_id, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?)`).run(value.benchmarkId, value.trialId, value.type, value.payload, this.#clock());
+    return this.#database.query<void, [string, string, string, string, string, string, string, string]>(`INSERT INTO benchmark_events(benchmark_id, trial_id, event_type, payload_json, created_at) SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM benchmark_trials AS trial JOIN benchmark_runs AS benchmark ON benchmark.id = trial.benchmark_id WHERE trial.id = ? AND trial.benchmark_id = ? AND benchmark.owner_token = ?)` ).run(value.benchmarkId, value.trialId, value.type, value.payload, this.#clock(), value.trialId, value.benchmarkId, value.ownerToken).changes === 1;
   }
   listTrialEvents(trialId: string): BenchmarkEvent[] { return this.#database.query<BenchmarkEventRow, [string]>(`SELECT id, benchmark_id AS benchmarkId, trial_id AS trialId, event_type AS type, payload_json AS payload, created_at AS createdAt FROM benchmark_events WHERE trial_id = ? ORDER BY id ASC`).all(trialId).map((row) => BenchmarkEventSchema.parse(BenchmarkEventRowSchema.parse(row))); }
   finishBenchmark(id: string, ownerToken: string, status: BenchmarkStatus): boolean { return this.#database.query<void, [string, string, string, string]>(`UPDATE benchmark_runs SET status = ?, updated_at = ? WHERE id = ? AND owner_token = ?`).run(status, this.#clock(), id, ownerToken).changes === 1; }

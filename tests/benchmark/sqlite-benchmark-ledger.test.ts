@@ -45,11 +45,12 @@ describe("SqliteBenchmarkLedger", () => {
     now = "2026-08-21T00:00:00.500Z";
     const participantAttempt = ledger.listTrials(benchmark.id)[0]!.attempts[0]!;
     expect(ledger.updateAttempt({ trialId: trial.id, ownerToken: "owner-a", attempt: { ...participantAttempt, participantStartedAt: now } })).toBe(true);
-    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "auto.run.started", payload: JSON.stringify({ autoRunId: "auto-partial" }) });
-    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "turn.completed", payload: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 2, cached_input_tokens: 1, output_tokens: 1, reasoning_output_tokens: 0 } }) });
+    expect(ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, ownerToken: "owner-a", type: "auto.run.started", payload: JSON.stringify({ autoRunId: "auto-partial" }) })).toBe(true);
+    expect(ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, ownerToken: "owner-a", type: "turn.completed", payload: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 2, cached_input_tokens: 1, output_tokens: 1, reasoning_output_tokens: 0 } }) })).toBe(true);
     now = "2026-08-21T00:00:02.000Z";
 
     expect(ledger.claimBenchmark(benchmark.id, "owner-b", "2026-08-21T00:05:00.000Z")).toBe(true);
+    expect(ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, ownerToken: "owner-a", type: "late", payload: "{}" })).toBe(false);
     const recovered = ledger.listTrials(benchmark.id)[0]!;
     expect(recovered.status).toBe("interrupted");
     expect(recovered.attempts).toHaveLength(1);
@@ -107,8 +108,8 @@ describe("SqliteBenchmarkLedger", () => {
     expect(ledger.claimBenchmark(benchmark.id, "owner-a", "2026-08-21T00:00:01.000Z")).toBe(true);
     const trial = ledger.listTrials(benchmark.id)[0]!;
     expect(ledger.startTrial(trial.id, "owner-a", "attempt-a", now)).toBe(true);
-    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "first", payload: JSON.stringify({ sequence: "one" }) });
-    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "second", payload: JSON.stringify({ sequence: "two" }) });
+    expect(ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, ownerToken: "owner-a", type: "first", payload: JSON.stringify({ sequence: "one" }) })).toBe(true);
+    expect(ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, ownerToken: "owner-a", type: "second", payload: JSON.stringify({ sequence: "two" }) })).toBe(true);
     now = "2026-08-21T00:00:02.000Z";
     expect(ledger.claimBenchmark(benchmark.id, "owner-b", "2026-08-21T00:05:00.000Z")).toBe(true);
     expect(ledger.startTrial(trial.id, "owner-b", "attempt-b", now)).toBe(true);
