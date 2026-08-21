@@ -24,16 +24,20 @@ export function aggregateParticipantMetrics(
   const totals = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0 };
   let reconnectCount = 0;
   for (const payload of eventPayloads) {
-    const parsed = JSON.parse(payload);
-    const usage = UsageEventSchema.safeParse(parsed);
-    if (usage.success) {
-      totals.inputTokens += usage.data.usage.input_tokens;
-      totals.cachedInputTokens += usage.data.usage.cached_input_tokens;
-      totals.outputTokens += usage.data.usage.output_tokens;
-      totals.reasoningOutputTokens += usage.data.usage.reasoning_output_tokens;
+    try {
+      const parsed = JSON.parse(payload);
+      const usage = UsageEventSchema.safeParse(parsed);
+      if (usage.success) {
+        totals.inputTokens += usage.data.usage.input_tokens;
+        totals.cachedInputTokens += usage.data.usage.cached_input_tokens;
+        totals.outputTokens += usage.data.usage.output_tokens;
+        totals.reasoningOutputTokens += usage.data.usage.reasoning_output_tokens;
+      }
+      const reconnect = ReconnectEventSchema.safeParse(parsed);
+      if (reconnect.success && reconnect.data.message.startsWith("Reconnecting...")) reconnectCount += 1;
+    } catch {
+      continue;
     }
-    const reconnect = ReconnectEventSchema.safeParse(parsed);
-    if (reconnect.success && reconnect.data.message.startsWith("Reconnecting...")) reconnectCount += 1;
   }
   return ParticipantMetricsSchema.parse({
     tokens: { ...totals, uncachedInputTokens: totals.inputTokens - totals.cachedInputTokens },

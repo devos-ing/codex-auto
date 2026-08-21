@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteBenchmarkLedger } from "../../src/infrastructure/sqlite/sqlite-benchmark-ledger.ts";
+import type { BenchmarkCreate } from "../../src/features/benchmark/benchmark.ts";
 
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
+
+const benchmarkInput: BenchmarkCreate = { task: "task", repoPath: "/repo", baseCommit: "abc", mode: "trial", repetitionCount: 1, orderSeed: 0, controllerVersion: "0.1", controllerCommit: "commit", codexVersion: "codex", baseline: { model: "model", effort: "high" }, acceptanceCommands: ["check"], keepWorktrees: false };
 
 describe("SqliteBenchmarkLedger", () => {
   test("persists the durable cleanup policy and terminal trials across reopen", async () => {
@@ -37,7 +41,7 @@ describe("SqliteBenchmarkLedger", () => {
     expect(ledger.claimBenchmark(benchmark.id, "owner-a", "2026-08-21T00:00:01.000Z")).toBe(true);
     const trial = ledger.listTrials(benchmark.id)[0]!;
     expect(ledger.startTrial(trial.id, "owner-a", "attempt-a", now)).toBe(true);
-    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "turn.completed", payload: "{}" });
+    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "turn.completed", payload: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 2, cached_input_tokens: 1, output_tokens: 1, reasoning_output_tokens: 0 } }) });
     now = "2026-08-21T00:00:02.000Z";
 
     expect(ledger.claimBenchmark(benchmark.id, "owner-b", "2026-08-21T00:05:00.000Z")).toBe(true);
@@ -45,9 +49,67 @@ describe("SqliteBenchmarkLedger", () => {
     expect(recovered.status).toBe("interrupted");
     expect(recovered.attempts).toHaveLength(1);
     expect(recovered.attempts[0]).toMatchObject({ id: "attempt-a", status: "interrupted", completedAt: now });
+    expect(recovered.attempts[0]?.participantMetrics?.tokens.inputTokens).toBe(2);
+    expect(recovered.participantMetrics?.tokens.cachedInputTokens).toBe(1);
     expect(ledger.listTrialEvents(trial.id).map((event) => event.type)).toEqual(["turn.completed", "benchmark.recovered"]);
     expect(ledger.startTrial(trial.id, "owner-b", "attempt-b", now)).toBe(true);
     expect(ledger.listTrials(benchmark.id)[0]?.attempts.map((attempt) => attempt.status)).toEqual(["interrupted", "running"]);
+    ledger.close();
+  });
+
+  for (const priorVersion of [1, 2]) {
+    test(`migrates a V${priorVersion} database to benchmark schema V3`, async () => {
+      const directory = await mkdtemp(join(tmpdir(), `codex-auto-benchmark-v${priorVersion}-`));
+      directories.push(directory);
+      const path = join(directory, "runs.sqlite");
+      const seed = new Database(path, { create: true, strict: true });
+      seed.exec("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+      const insert = seed.query<void, [number]>("INSERT INTO schema_migrations(version, applied_at) VALUES (?, '2026-08-21T00:00:00.000Z')");
+      for (let version = 1; version <= priorVersion; version += 1) insert.run(version);
+      seed.close();
+
+      const ledger = new SqliteBenchmarkLedger(path);
+      ledger.close();
+      const inspection = new Database(path, { readonly: true, strict: true });
+      const migrated = inspection.query<{ version: number }, []>("SELECT MAX(version) AS version FROM schema_migrations").get();
+      expect(migrated?.version).toBe(3);
+      inspection.close();
+    });
+  }
+
+  test("enforces schedule uniqueness and one live benchmark owner", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-benchmark-constraints-"));
+    directories.push(directory);
+    const ledger = new SqliteBenchmarkLedger(join(directory, "runs.sqlite"));
+    expect(() => ledger.createBenchmark(benchmarkInput, [{ variant: "auto", repetition: 0, orderIndex: 0 }, { variant: "auto", repetition: 0, orderIndex: 1 }])).toThrow();
+    const benchmark = ledger.createBenchmark(benchmarkInput, [{ variant: "auto", repetition: 0, orderIndex: 0 }]);
+    ledger.approveBenchmark(benchmark.id);
+    expect(ledger.claimBenchmark(benchmark.id, "owner-a", "2099-08-21T00:05:00.000Z")).toBe(true);
+    expect(ledger.claimBenchmark(benchmark.id, "owner-b", "2099-08-21T00:05:00.000Z")).toBe(false);
+    ledger.close();
+  });
+
+  test("fences a stale owner and preserves trial event insertion order", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-benchmark-fencing-"));
+    directories.push(directory);
+    let now = "2026-08-21T00:00:00.000Z";
+    const ledger = new SqliteBenchmarkLedger(join(directory, "runs.sqlite"), { clock: () => now });
+    const benchmark = ledger.createBenchmark(benchmarkInput, [{ variant: "auto", repetition: 0, orderIndex: 0 }]);
+    ledger.approveBenchmark(benchmark.id);
+    expect(ledger.claimBenchmark(benchmark.id, "owner-a", "2026-08-21T00:00:01.000Z")).toBe(true);
+    const trial = ledger.listTrials(benchmark.id)[0]!;
+    expect(ledger.startTrial(trial.id, "owner-a", "attempt-a", now)).toBe(true);
+    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "first", payload: "one" });
+    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "second", payload: "two" });
+    now = "2026-08-21T00:00:02.000Z";
+    expect(ledger.claimBenchmark(benchmark.id, "owner-b", "2026-08-21T00:05:00.000Z")).toBe(true);
+    expect(ledger.startTrial(trial.id, "owner-b", "attempt-b", now)).toBe(true);
+    const runningAttempt = ledger.listTrials(benchmark.id)[0]!.attempts.at(-1)!;
+    const metrics = { tokens: { inputTokens: 1, cachedInputTokens: 0, uncachedInputTokens: 1, outputTokens: 1, reasoningOutputTokens: 0 }, invocationCount: 1, reconnectCount: 0, executionMs: 1 };
+    const verification = { passed: true, durationMs: 1, commands: [{ command: "check", exitCode: 0, stdout: "", stderr: "", truncated: false, durationMs: 1 }] };
+    const completedAttempt = { ...runningAttempt, status: "completed" as const, completedAt: now, participantMetrics: metrics, verification, diffPatch: "patch" };
+    expect(ledger.finishParticipant({ trialId: trial.id, ownerToken: "owner-a", autoRunId: null, attempt: completedAttempt, participantMetrics: metrics, verification, diffPatch: "patch", completedAt: now })).toBe(false);
+    expect(ledger.listTrialEvents(trial.id).map((event) => event.type)).toEqual(["first", "second", "benchmark.recovered"]);
     ledger.close();
   });
 });

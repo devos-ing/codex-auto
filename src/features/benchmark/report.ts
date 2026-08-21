@@ -87,7 +87,7 @@ export function renderBenchmarkMarkdown(report: BenchmarkReport): string {
   const trialSections = value.trials.map(renderTrial).join("\n\n");
   const totalWallMs = Math.max(0, Date.parse(value.benchmark.updatedAt) - Date.parse(value.benchmark.createdAt));
   return [
-    "# Real-task benchmark report", "", `Task: ${value.benchmark.task}`, `Base commit: ${value.benchmark.baseCommit}`, `Order seed: ${value.benchmark.orderSeed}`, `Total benchmark wall ms: ${totalWallMs}`, "",
+    "# Real-task benchmark report", "", `Task: ${value.benchmark.task}`, `Acceptance commands: ${value.benchmark.acceptanceCommands.map((command) => `\`${command}\``).join(", ")}`, `Base commit: ${value.benchmark.baseCommit}`, `Controller: ${value.benchmark.controllerVersion} (${value.benchmark.controllerCommit})`, `Codex CLI: ${value.benchmark.codexVersion}`, `Normal baseline: ${value.benchmark.baseline.model}/${value.benchmark.baseline.effort}`, `Order seed: ${value.benchmark.orderSeed}`, `Total benchmark wall ms: ${totalWallMs}`, "",
     "## Quality-first summary", "", "| Variant | Pass rate | Correctness | Scope discipline | Maintainability | Uncached input | Execution ms | Invalid | Reconnects |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |", summaryRows,
     "", "Quality dimensions remain separate; this report has no universal winner when they conflict.", "", "## Evaluator cost", "", `Input: ${value.evaluatorMetrics.tokens.inputTokens}; output: ${value.evaluatorMetrics.tokens.outputTokens}; execution ms: ${value.evaluatorMetrics.executionMs}`, "", "## Per-trial evidence", "", trialSections,
   ].join("\n");

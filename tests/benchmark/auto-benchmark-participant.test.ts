@@ -13,12 +13,15 @@ describe("AutoBenchmarkParticipant", () => {
   test("runs every selected Auto stage with candidate-worktree approval", async () => {
     const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-participant-")); directories.push(directory);
     const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"));
-    const executor: StageExecutor = { classify: async () => ({ taskType: "feature", scope: "local", ambiguity: 1, architectureRisk: 1, needsRepoResearch: false, securitySensitive: false, concurrencySensitive: false, irreversibleChange: false }), execute: async (request) => ({ outcome: "completed", summary: request.stage.kind, decisions: [], evidence: [], openQuestions: [], artifacts: [], escalation: null }) };
+    const recordUsage = (runId: string) => ledger.appendEvent({ runId, type: "codex.turn.completed", payload: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1, reasoning_output_tokens: 0 } }) });
+    const executor: StageExecutor = { classify: async (request) => { recordUsage(request.runId); return { taskType: "feature", scope: "local", ambiguity: 1, architectureRisk: 1, needsRepoResearch: false, securitySensitive: false, concurrencySensitive: false, irreversibleChange: false }; }, execute: async (request) => { recordUsage(request.runId); return { outcome: "completed", summary: request.stage.kind, decisions: [], evidence: [], openQuestions: [], artifacts: [], escalation: null }; } };
     const participant = new AutoBenchmarkParticipant(ledger, new Orchestrator(ledger, executor));
     const result = await participant.run({ task: "task", worktreePath: "/candidate", baseCommit: "abc", trialId: "auto-0", baseline: { model: "baseline", effort: "high" } }, () => {});
     expect(ledger.getRun(result.autoRunId!)?.repoPath).toBe("/candidate");
     expect(ledger.getRun(result.autoRunId!)?.autoApprove).toBe(true);
     expect(result.invocationCount).toBe(4);
+    expect(result.stageMetrics).toHaveLength(4);
+    expect(result.stageMetrics.map((stage) => stage.tokens.inputTokens)).toEqual([1, 1, 1, 1]);
     ledger.close();
   });
 

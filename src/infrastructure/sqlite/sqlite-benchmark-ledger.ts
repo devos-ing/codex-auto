@@ -24,6 +24,7 @@ import {
   type UpdateBenchmarkAttempt,
 } from "../../features/benchmark/benchmark.ts";
 import type { BenchmarkLedger } from "../../features/benchmark/benchmark-ledger.ts";
+import { aggregateParticipantMetrics, countCompletedInvocations } from "../../features/benchmark/metrics.ts";
 import type { TrialScheduleItem } from "../../features/benchmark/schedule.ts";
 
 const BenchmarkRunRowSchema = z.object({
@@ -197,10 +198,19 @@ export class SqliteBenchmarkLedger implements BenchmarkLedger {
   #replaceAttempt(trialId: string, attempt: z.infer<typeof BenchmarkAttemptSchema>): z.infer<typeof BenchmarkAttemptSchema>[] { const trial = this.#trialForUpdate(trialId); if (trial === null) return [attempt]; const found = trial.attempts.findIndex((item) => item.id === attempt.id); return found < 0 ? [...trial.attempts, attempt] : trial.attempts.map((item, index) => index === found ? attempt : item); }
   #recoverStaleTrials(benchmarkId: string, previousOwner: string, now: string): void {
     for (const trial of this.listTrials(benchmarkId).filter((item) => item.status === "running")) {
+      const events = this.listTrialEvents(trial.id);
+      let eventStart = 0;
+      for (let index = 0; index < events.length; index += 1) {
+        if (events[index]?.type === "benchmark.recovered") eventStart = index + 1;
+      }
+      const payloads = events.slice(eventStart).map((event) => event.payload);
+      const runningAttempt = trial.attempts.find((attempt) => attempt.status === "running");
+      const executionMs = runningAttempt === undefined ? 0 : Math.max(0, Date.parse(now) - Date.parse(runningAttempt.startedAt));
+      const participantMetrics = aggregateParticipantMetrics(payloads, countCompletedInvocations(payloads), executionMs);
       const attempts = trial.attempts.map((attempt) => attempt.status === "running"
-        ? BenchmarkAttemptSchema.parse({ ...attempt, status: "interrupted", completedAt: now, error: "Recovered after stale lease." })
+        ? BenchmarkAttemptSchema.parse({ ...attempt, status: "interrupted", completedAt: now, error: "Recovered after stale lease.", participantMetrics, totalWallMs: executionMs })
         : attempt);
-      this.#database.query<void, [string, string, string]>(`UPDATE benchmark_trials SET status = 'interrupted', attempt_json = ?, error = 'Recovered after stale lease.', completed_at = ? WHERE id = ?`).run(JSON.stringify(attempts), now, trial.id);
+      this.#database.query<void, [string, string, string, string]>(`UPDATE benchmark_trials SET status = 'interrupted', attempt_json = ?, participant_metrics_json = ?, error = 'Recovered after stale lease.', completed_at = ? WHERE id = ?`).run(JSON.stringify(attempts), JSON.stringify(participantMetrics), now, trial.id);
       this.#database.query<void, [string, string, string, string]>(`INSERT INTO benchmark_events(benchmark_id, trial_id, event_type, payload_json, created_at) VALUES (?, ?, 'benchmark.recovered', ?, ?)`).run(benchmarkId, trial.id, JSON.stringify({ previousOwner, reason: "stale_lease" }), now);
     }
   }

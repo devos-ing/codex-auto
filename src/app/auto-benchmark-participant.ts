@@ -19,7 +19,7 @@ export class AutoBenchmarkParticipant implements BenchmarkParticipant {
     for (const event of events) emitEvent(parseParticipantEvent({ type: event.type, payload: event.payload }));
     let eventStart = 0;
     const stageMetrics = attempts.map((attempt) => {
-      const relativeEnd = events.slice(eventStart).findIndex((event) => event.type === "turn.completed");
+      const relativeEnd = events.slice(eventStart).findIndex((event) => event.type === "turn.completed" || event.type === "codex.turn.completed");
       const eventEnd = relativeEnd < 0 ? eventStart : eventStart + relativeEnd + 1;
       const payloads = events.slice(eventStart, eventEnd).map((event) => event.payload);
       eventStart = eventEnd;
