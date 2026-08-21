@@ -23,7 +23,7 @@ describe("SqliteBenchmarkLedger", () => {
     expect(first.claimBenchmark(benchmark.id, "owner", "2026-08-21T00:05:00.000Z")).toBe(true);
     const trial = first.listTrials(benchmark.id)[0]!;
     expect(first.startTrial(trial.id, "owner", "attempt", "2026-08-21T00:00:00.000Z")).toBe(true);
-    expect(first.finishParticipant({ trialId: trial.id, ownerToken: "owner", autoRunId: null, attempt: { id: "attempt", worktreePath: "/repo/work", status: "completed", startedAt: "2026-08-21T00:00:00.000Z", completedAt: "2026-08-21T00:00:00.000Z", error: null, participantMetrics: { tokens: { inputTokens: 1, cachedInputTokens: 0, uncachedInputTokens: 1, outputTokens: 1, reasoningOutputTokens: 0 }, invocationCount: 1, reconnectCount: 0, executionMs: 1 }, verification: { passed: true, durationMs: 1, commands: [{ command: "check", exitCode: 0, stdout: "", stderr: "", truncated: false, durationMs: 1 }] }, diffPatch: "patch", worktreeSetupMs: 1, worktreeCleanupMs: 0, totalWallMs: 3, stageMetrics: [] }, participantMetrics: { tokens: { inputTokens: 1, cachedInputTokens: 0, uncachedInputTokens: 1, outputTokens: 1, reasoningOutputTokens: 0 }, invocationCount: 1, reconnectCount: 0, executionMs: 1 }, verification: { passed: true, durationMs: 1, commands: [{ command: "check", exitCode: 0, stdout: "", stderr: "", truncated: false, durationMs: 1 }] }, diffPatch: "patch", completedAt: "2026-08-21T00:00:00.000Z" })).toBe(true);
+    expect(first.finishParticipant({ trialId: trial.id, ownerToken: "owner", autoRunId: null, attempt: { id: "attempt", worktreePath: "/repo/work", status: "completed", startedAt: "2026-08-21T00:00:00.000Z", participantStartedAt: "2026-08-21T00:00:00.000Z", completedAt: "2026-08-21T00:00:00.000Z", error: null, participantMetrics: { tokens: { inputTokens: 1, cachedInputTokens: 0, uncachedInputTokens: 1, outputTokens: 1, reasoningOutputTokens: 0 }, invocationCount: 1, reconnectCount: 0, executionMs: 1 }, verification: { passed: true, durationMs: 1, commands: [{ command: "check", exitCode: 0, stdout: "", stderr: "", truncated: false, durationMs: 1 }] }, diffPatch: "patch", worktreeSetupMs: 1, worktreeCleanupMs: 0, totalWallMs: 3, stageMetrics: [] }, participantMetrics: { tokens: { inputTokens: 1, cachedInputTokens: 0, uncachedInputTokens: 1, outputTokens: 1, reasoningOutputTokens: 0 }, invocationCount: 1, reconnectCount: 0, executionMs: 1 }, verification: { passed: true, durationMs: 1, commands: [{ command: "check", exitCode: 0, stdout: "", stderr: "", truncated: false, durationMs: 1 }] }, diffPatch: "patch", completedAt: "2026-08-21T00:00:00.000Z" })).toBe(true);
     expect(first.completeEvaluation({ trialId: trial.id, ownerToken: "owner", quality: { correctness: 4, scopeDiscipline: 4, maintainability: 4, rationale: "good", blockingDefect: null }, evaluatorMetrics: null, completedAt: "2026-08-21T00:00:00.000Z" })).toBe(true);
     first.close();
     const reopened = new SqliteBenchmarkLedger(path, options);
@@ -42,6 +42,10 @@ describe("SqliteBenchmarkLedger", () => {
     expect(ledger.claimBenchmark(benchmark.id, "owner-a", "2026-08-21T00:00:01.000Z")).toBe(true);
     const trial = ledger.listTrials(benchmark.id)[0]!;
     expect(ledger.startTrial(trial.id, "owner-a", "attempt-a", now)).toBe(true);
+    now = "2026-08-21T00:00:00.500Z";
+    const participantAttempt = ledger.listTrials(benchmark.id)[0]!.attempts[0]!;
+    expect(ledger.updateAttempt({ trialId: trial.id, ownerToken: "owner-a", attempt: { ...participantAttempt, participantStartedAt: now } })).toBe(true);
+    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "auto.run.started", payload: JSON.stringify({ autoRunId: "auto-partial" }) });
     ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "turn.completed", payload: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 2, cached_input_tokens: 1, output_tokens: 1, reasoning_output_tokens: 0 } }) });
     now = "2026-08-21T00:00:02.000Z";
 
@@ -51,10 +55,11 @@ describe("SqliteBenchmarkLedger", () => {
     expect(recovered.attempts).toHaveLength(1);
     expect(recovered.attempts[0]).toMatchObject({ id: "attempt-a", status: "interrupted", completedAt: now });
     expect(recovered.attempts[0]?.participantMetrics?.tokens.inputTokens).toBe(2);
-    expect(recovered.attempts[0]?.participantMetrics?.executionMs).toBe(0);
+    expect(recovered.attempts[0]?.participantMetrics?.executionMs).toBe(1500);
     expect(recovered.attempts[0]?.totalWallMs).toBe(2000);
     expect(recovered.participantMetrics?.tokens.cachedInputTokens).toBe(1);
-    expect(ledger.listTrialEvents(trial.id).map((event) => event.type)).toEqual(["turn.completed", "benchmark.recovered"]);
+    expect(recovered.autoRunId).toBe("auto-partial");
+    expect(ledger.listTrialEvents(trial.id).map((event) => event.type)).toEqual(["auto.run.started", "turn.completed", "benchmark.recovered"]);
     expect(ledger.startTrial(trial.id, "owner-b", "attempt-b", now)).toBe(true);
     expect(ledger.listTrials(benchmark.id)[0]?.attempts.map((attempt) => attempt.status)).toEqual(["interrupted", "running"]);
     ledger.close();

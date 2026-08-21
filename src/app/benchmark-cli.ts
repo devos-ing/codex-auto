@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { BenchmarkRequestSchema, type BenchmarkCoordinator, type BenchmarkRequest } from "../features/benchmark/benchmark-coordinator.ts";
 import type { BenchmarkLedger } from "../features/benchmark/benchmark-ledger.ts";
-import { BenchmarkEffortSchema, BenchmarkModeSchema, BenchmarkRunSchema } from "../features/benchmark/benchmark.ts";
+import { BenchmarkEffortSchema, BenchmarkModeSchema, BenchmarkRunSchema, type BenchmarkEffort, type BenchmarkMode } from "../features/benchmark/benchmark.ts";
 import { buildBenchmarkReport, renderBenchmarkJson, renderBenchmarkMarkdown } from "../features/benchmark/report.ts";
 import type { Terminal } from "./cli-app.ts";
 
@@ -12,8 +12,8 @@ type BenchmarkCliDependencies = {
 };
 function parseTask(argv: string[]): BenchmarkRequest {
   const task = argv[0]; if (task === undefined) throw new Error("benchmark task requires a task.");
-  let repoPath = process.cwd(); let baseRef = "HEAD"; let mode: "trial" | "publish" = "trial"; let repetitionOverride: number | null = null;
-  let model = "gpt-5.6-terra"; let effort: "low" | "medium" | "high" | "xhigh" = "high"; let approved = false; let keepWorktrees = false;
+  let repoPath = process.cwd(); let baseRef = "HEAD"; let mode: BenchmarkMode = "trial"; let repetitionOverride: number | null = null;
+  let model = "gpt-5.6-terra"; let effort: BenchmarkEffort = "high"; let approved = false; let keepWorktrees = false;
   const acceptanceCommands: string[] = [];
   for (let index = 1; index < argv.length; index += 1) {
     const option = argv[index]; const value = argv[index + 1];

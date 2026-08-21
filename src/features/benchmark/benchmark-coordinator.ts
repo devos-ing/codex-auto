@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AutoRunStartedPayloadSchema,
   BenchmarkAttemptSchema,
   BenchmarkBaselineSchema,
   BenchmarkCreateSchema,
@@ -127,6 +128,7 @@ export class BenchmarkCoordinator {
     const eventPayloads: string[] = [];
     const totalStartedMs = this.#now();
     let worktreeSetupMs = 0;
+    let participantStartedAt: string | null = null;
     let participantStartedMs: number | null = null;
     let participantExecutionMs = 0;
     let participantMetrics: ParticipantMetrics | null = null;
@@ -142,10 +144,14 @@ export class BenchmarkCoordinator {
       });
       worktreePath = worktree.path;
       const participant = trial.variant === "auto" ? this.#dependencies.autoParticipant : this.#dependencies.normalParticipant;
+      participantStartedAt = this.#clock();
+      const checkpoint = BenchmarkAttemptSchema.parse({ id: attemptId, worktreePath, status: "running", startedAt, participantStartedAt, completedAt: null, error: null, participantMetrics: null, verification: null, diffPatch: "", worktreeSetupMs, worktreeCleanupMs: 0, totalWallMs: this.#now() - totalStartedMs, stageMetrics: [] });
+      if (!this.#dependencies.ledger.updateAttempt({ trialId: trial.id, ownerToken, attempt: checkpoint })) throw new Error(`Trial ownership lost: ${trial.id}`);
       participantStartedMs = this.#now();
       const result = await participant.run(
         { task: run.task, worktreePath, baseCommit: run.baseCommit, trialId: trial.id, baseline: run.baseline },
         (event) => {
+          if (event.type === "auto.run.started") autoRunId = AutoRunStartedPayloadSchema.parse(JSON.parse(event.payload)).autoRunId;
           eventPayloads.push(event.payload);
           this.#dependencies.ledger.appendTrialEvent({ benchmarkId: run.id, trialId: trial.id, type: event.type, payload: event.payload });
         },
@@ -159,7 +165,7 @@ export class BenchmarkCoordinator {
       verification = await this.#dependencies.verifier.verify(worktreePath, run.acceptanceCommands, signal);
       diffPatch = await this.#dependencies.worktrees.capturePatch(worktreePath);
       const completedAt = this.#clock();
-      persistedAttempt = BenchmarkAttemptSchema.parse({ id: attemptId, worktreePath: run.keepWorktrees ? worktreePath : null, status: "completed", startedAt, completedAt, error: null, participantMetrics, verification, diffPatch, worktreeSetupMs, worktreeCleanupMs: 0, totalWallMs: this.#now() - totalStartedMs, stageMetrics });
+      persistedAttempt = BenchmarkAttemptSchema.parse({ id: attemptId, worktreePath: run.keepWorktrees ? worktreePath : null, status: "completed", startedAt, participantStartedAt, completedAt, error: null, participantMetrics, verification, diffPatch, worktreeSetupMs, worktreeCleanupMs: 0, totalWallMs: this.#now() - totalStartedMs, stageMetrics });
       if (!this.#dependencies.ledger.finishParticipant({ trialId: trial.id, ownerToken, autoRunId, attempt: persistedAttempt, participantMetrics, verification, diffPatch, completedAt })) throw new Error(`Trial ownership lost: ${trial.id}`);
     } catch (error) {
       let message = error instanceof Error ? error.message : "Benchmark participant failed.";
@@ -175,7 +181,7 @@ export class BenchmarkCoordinator {
         }
       }
       const completedAt = this.#clock();
-      persistedAttempt = BenchmarkAttemptSchema.parse({ id: attemptId, worktreePath: run.keepWorktrees ? worktreePath : null, status: "invalid", startedAt, completedAt, error: message, participantMetrics, verification, diffPatch, worktreeSetupMs, worktreeCleanupMs: 0, totalWallMs: this.#now() - totalStartedMs, stageMetrics });
+      persistedAttempt = BenchmarkAttemptSchema.parse({ id: attemptId, worktreePath: run.keepWorktrees ? worktreePath : null, status: "invalid", startedAt, participantStartedAt, completedAt, error: message, participantMetrics, verification, diffPatch, worktreeSetupMs, worktreeCleanupMs: 0, totalWallMs: this.#now() - totalStartedMs, stageMetrics });
       if (!this.#dependencies.ledger.invalidateTrial({ trialId: trial.id, ownerToken, attempt: persistedAttempt, error: message, completedAt })) throw new Error(`Trial ownership lost: ${trial.id}`);
     } finally {
       if (worktreePath !== null && !run.keepWorktrees) {
@@ -228,6 +234,7 @@ export class BenchmarkCoordinator {
         worktreePath: previous?.worktreePath ?? null,
         status: "invalid",
         startedAt: previous?.startedAt ?? completedAt,
+        participantStartedAt: previous?.participantStartedAt ?? null,
         completedAt,
         error: message,
         participantMetrics: trial.participantMetrics,

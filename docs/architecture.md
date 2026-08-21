@@ -15,6 +15,7 @@ Codex Auto is a single-package modular monolith. Feature modules depend on share
 - `infrastructure/git`: isolated Git worktree creation, patch capture, and removal.
 - `infrastructure/system`: acceptance-command verification, immutable environment probes, and doctor filesystem probes.
 - `app/auto-benchmark-participant` and the direct participant/evaluator adapters translate the ordinary run ledger and Codex process boundary into benchmark ports.
+- `app/run-event-relay` synchronously mirrors already-persisted Auto JSONL events into an active benchmark trial so crash recovery retains partial cost evidence.
 - `infrastructure/system`: concrete dependency probes used by `doctor`.
 - `app`: CLI parsing, output formatting, and dependency composition.
 
@@ -39,5 +40,5 @@ Implementation receives workspace-write access. Classification, discovery, plann
 - SQLite defaults to the user's application-data directory; `CODEX_AUTO_HOME` overrides it for automation and tests.
 - SQLite WAL plus a transactional run claim prevents concurrent owners.
 - Active owners renew a lease. Reclaiming an expired lease marks unfinished attempts interrupted and records a recovery event before resuming. Owner-token fencing prevents stale workers from writing late stage or run results, and a lost heartbeat aborts the active Codex process.
-- Codex JSONL activity is forwarded through an injected event sink into the run ledger before process failures are raised.
+- Codex JSONL activity is forwarded through an injected event sink into the run ledger before process failures are raised. Active Auto benchmarks receive the same validated event through the app relay only after that durable write.
 - Runtime data is never written into the target repository unless the override points there.

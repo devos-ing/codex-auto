@@ -8,6 +8,8 @@ export const JsonPayloadSchema = z.string().superRefine((payload, context) => {
   }
 });
 
+export const AutoRunStartedPayloadSchema = z.object({ autoRunId: z.string().min(1) });
+
 export const BenchmarkModeSchema = z.enum(["trial", "publish"]);
 export const BenchmarkVariantSchema = z.enum(["auto", "normal"]);
 export const BenchmarkStatusSchema = z.enum([
@@ -93,6 +95,7 @@ export const BenchmarkAttemptSchema = z.object({
   worktreePath: z.string().min(1).nullable(),
   status: z.enum(["running", "completed", "invalid", "interrupted"]),
   startedAt: z.string().datetime(),
+  participantStartedAt: z.string().datetime().nullable().default(null),
   completedAt: z.string().datetime().nullable(),
   error: z.string().nullable(),
   participantMetrics: ParticipantMetricsSchema.nullable(),
@@ -211,6 +214,7 @@ export const BenchmarkEventSchema = AppendTrialEventSchema.extend({
 });
 
 export type BenchmarkMode = z.infer<typeof BenchmarkModeSchema>;
+export type BenchmarkEffort = z.infer<typeof BenchmarkEffortSchema>;
 export type BenchmarkVariant = z.infer<typeof BenchmarkVariantSchema>;
 export type BenchmarkStatus = z.infer<typeof BenchmarkStatusSchema>;
 export type BenchmarkTrialStatus = z.infer<typeof BenchmarkTrialStatusSchema>;

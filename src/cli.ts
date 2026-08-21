@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { runCli, type Terminal } from "./app/cli-app.ts";
 import { runBenchmarkCli } from "./app/benchmark-cli.ts";
 import { AutoBenchmarkParticipant } from "./app/auto-benchmark-participant.ts";
+import { RunEventRelay } from "./app/run-event-relay.ts";
 import { BenchmarkCoordinator } from "./features/benchmark/benchmark-coordinator.ts";
 import { aggregateInterruptedMetrics } from "./features/benchmark/metrics.ts";
 import { runDoctor } from "./features/doctor/doctor.ts";
@@ -33,22 +34,25 @@ async function main(): Promise<number> {
   const ledger = new SqliteRunLedger(join(applicationHome, "runs.sqlite"));
   const benchmarkLedger = new SqliteBenchmarkLedger(join(applicationHome, "runs.sqlite"), { aggregateInterruptedMetrics });
   const processRunner = new BunCodexProcessRunner(join(applicationHome, "tmp"));
+  const runEvents = new RunEventRelay();
   const executor = new CodexStageExecutor(processRunner, {
     luna: process.env.CODEX_AUTO_MODEL_LUNA ?? "gpt-5.6-luna",
     terra: process.env.CODEX_AUTO_MODEL_TERRA ?? "gpt-5.6-terra",
     sol: process.env.CODEX_AUTO_MODEL_SOL ?? "gpt-5.6-sol",
   }, (runId, event) => {
+    const benchmarkEvent = { type: `codex.${event.type}`, payload: JSON.stringify(event) };
     ledger.appendEvent({
       runId,
-      type: `codex.${event.type}`,
-      payload: JSON.stringify(event),
+      type: benchmarkEvent.type,
+      payload: benchmarkEvent.payload,
     });
+    runEvents.publish(runId, benchmarkEvent);
   });
   const orchestrator = new Orchestrator(ledger, executor);
   const coordinator = new BenchmarkCoordinator({
     ledger: benchmarkLedger,
     worktrees: new GitWorktreeManager(join(applicationHome, "benchmarks", "worktrees")),
-    autoParticipant: new AutoBenchmarkParticipant(ledger, orchestrator),
+    autoParticipant: new AutoBenchmarkParticipant(ledger, orchestrator, runEvents),
     normalParticipant: new DirectBenchmarkParticipant(processRunner),
     verifier: new SystemVerifier(),
     evaluator: new CodexBenchmarkEvaluator(processRunner, { model: process.env.CODEX_AUTO_MODEL_TERRA ?? "gpt-5.6-terra", effort: "high" }),

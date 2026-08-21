@@ -3,20 +3,23 @@ import { aggregateParticipantMetrics } from "../features/benchmark/metrics.ts";
 import { type BenchmarkParticipant, ParticipantEventSchema, ParticipantInputSchema, ParticipantResultSchema } from "../features/benchmark/ports.ts";
 import type { Orchestrator } from "../features/orchestration/orchestrator.ts";
 import type { RunLedger } from "../features/runs/run-ledger.ts";
+import type { RunEventSource } from "./run-event-relay.ts";
 
 export class AutoBenchmarkParticipant implements BenchmarkParticipant {
   readonly #ledger: RunLedger;
   readonly #orchestrator: Orchestrator;
-  constructor(ledger: RunLedger, orchestrator: Orchestrator) { this.#ledger = ledger; this.#orchestrator = orchestrator; }
+  readonly #events: RunEventSource;
+  constructor(ledger: RunLedger, orchestrator: Orchestrator, events: RunEventSource) { this.#ledger = ledger; this.#orchestrator = orchestrator; this.#events = events; }
   async run(input: Parameters<BenchmarkParticipant["run"]>[0], emitEvent: Parameters<BenchmarkParticipant["run"]>[1], signal?: AbortSignal): ReturnType<BenchmarkParticipant["run"]> {
     if (signal?.aborted) throw new Error("Benchmark participant aborted.");
     const value = ParticipantInputSchema.parse(input);
     const run = this.#ledger.createRun({ task: value.task, repoPath: value.worktreePath, autoApprove: true });
-    const completed = await this.#orchestrator.process(run.id, signal);
+    emitEvent(ParticipantEventSchema.parse({ type: "auto.run.started", payload: JSON.stringify({ autoRunId: run.id }) }));
+    const unsubscribe = this.#events.subscribe(run.id, emitEvent);
+    const completed = await this.#orchestrator.process(run.id, signal).finally(unsubscribe);
     if (completed.status !== "completed") throw new Error(`Auto benchmark run did not complete: ${completed.status}`);
     const events = this.#ledger.listEvents(run.id);
     const attempts = this.#ledger.listStageAttempts(run.id).filter((attempt) => attempt.status === "completed");
-    for (const event of events) emitEvent(ParticipantEventSchema.parse({ type: event.type, payload: event.payload }));
     let eventStart = 0;
     const stageMetrics = attempts.map((attempt) => {
       const relativeEnd = events.slice(eventStart).findIndex((event) => event.type === "turn.completed" || event.type === "codex.turn.completed");
