@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
   BenchmarkAttemptSchema,
+  BenchmarkBaselineSchema,
   BenchmarkCreateSchema,
+  BenchmarkModeSchema,
   BenchmarkRunSchema,
   type BenchmarkAttempt,
   type BenchmarkRun,
@@ -20,9 +22,9 @@ export const BenchmarkRequestSchema = z.object({
   repoPath: z.string().min(1),
   baseRef: z.string().min(1),
   acceptanceCommands: z.array(z.string().min(1)).min(1),
-  mode: z.enum(["trial", "publish"]),
+  mode: BenchmarkModeSchema,
   repetitionOverride: z.number().int().positive().nullable(),
-  baseline: z.object({ model: z.string().min(1), effort: z.enum(["low", "medium", "high", "xhigh"]) }),
+  baseline: BenchmarkBaselineSchema,
   orderSeed: z.number().int().min(0),
   approved: z.boolean(),
   keepWorktrees: z.boolean(),

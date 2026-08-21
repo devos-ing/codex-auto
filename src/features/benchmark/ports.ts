@@ -1,8 +1,7 @@
 import { z } from "zod";
 import {
   BenchmarkBaselineSchema,
-  BenchmarkEnvironmentSchema,
-  QualityEvaluationSchema,
+  JsonPayloadSchema,
   StageMetricsSchema,
   VerificationResultSchema,
   type BenchmarkEnvironment,
@@ -18,7 +17,7 @@ export const ParticipantInputSchema = z.object({
   trialId: z.string().min(1),
   baseline: BenchmarkBaselineSchema,
 });
-export const ParticipantEventSchema = z.object({ type: z.string().min(1), payload: z.string() });
+export const ParticipantEventSchema = z.object({ type: z.string().min(1), payload: JsonPayloadSchema });
 export const ParticipantResultSchema = z.object({
   autoRunId: z.string().min(1).nullable(),
   invocationCount: z.number().int().min(0),
@@ -52,12 +51,3 @@ export type EvaluationPort = {
   evaluate(input: EvaluationInput, emitEvent: (event: ParticipantEvent) => void, signal?: AbortSignal): Promise<QualityEvaluation>;
 };
 export type EnvironmentProbePort = { probe(): Promise<BenchmarkEnvironment> };
-
-export function parseWorktreeHandle(value: WorktreeHandle): WorktreeHandle { return WorktreeHandleSchema.parse(value); }
-export function parseParticipantInput(value: ParticipantInput): ParticipantInput { return ParticipantInputSchema.parse(value); }
-export function parseParticipantEvent(value: ParticipantEvent): ParticipantEvent { return ParticipantEventSchema.parse(value); }
-export function parseParticipantResult(value: ParticipantResult): ParticipantResult { return ParticipantResultSchema.parse(value); }
-export function parseEvaluationInput(value: EvaluationInput): EvaluationInput { return EvaluationInputSchema.parse(value); }
-export function parseVerification(value: VerificationResult): VerificationResult { return VerificationResultSchema.parse(value); }
-export function parseQuality(value: QualityEvaluation): QualityEvaluation { return QualityEvaluationSchema.parse(value); }
-export function parseEnvironment(value: BenchmarkEnvironment): BenchmarkEnvironment { return BenchmarkEnvironmentSchema.parse(value); }

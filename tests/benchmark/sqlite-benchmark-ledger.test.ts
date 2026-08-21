@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqliteBenchmarkLedger } from "../../src/infrastructure/sqlite/sqlite-benchmark-ledger.ts";
 import type { BenchmarkCreate } from "../../src/features/benchmark/benchmark.ts";
+import { aggregateInterruptedMetrics } from "../../src/features/benchmark/metrics.ts";
 
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
@@ -35,7 +36,7 @@ describe("SqliteBenchmarkLedger", () => {
     const directory = await mkdtemp(join(tmpdir(), "codex-auto-benchmark-stale-"));
     directories.push(directory);
     let now = "2026-08-21T00:00:00.000Z";
-    const ledger = new SqliteBenchmarkLedger(join(directory, "runs.sqlite"), { clock: () => now, createId: (() => { let id = 0; return () => `stale-${++id}`; })() });
+    const ledger = new SqliteBenchmarkLedger(join(directory, "runs.sqlite"), { clock: () => now, createId: (() => { let id = 0; return () => `stale-${++id}`; })(), aggregateInterruptedMetrics });
     const benchmark = ledger.createBenchmark({ task: "task", repoPath: "/repo", baseCommit: "abc", mode: "trial", repetitionCount: 1, orderSeed: 0, controllerVersion: "0.1", controllerCommit: "commit", codexVersion: "codex", baseline: { model: "model", effort: "high" }, acceptanceCommands: ["check"], keepWorktrees: false }, [{ variant: "auto", repetition: 0, orderIndex: 0 }]);
     ledger.approveBenchmark(benchmark.id);
     expect(ledger.claimBenchmark(benchmark.id, "owner-a", "2026-08-21T00:00:01.000Z")).toBe(true);
@@ -50,6 +51,8 @@ describe("SqliteBenchmarkLedger", () => {
     expect(recovered.attempts).toHaveLength(1);
     expect(recovered.attempts[0]).toMatchObject({ id: "attempt-a", status: "interrupted", completedAt: now });
     expect(recovered.attempts[0]?.participantMetrics?.tokens.inputTokens).toBe(2);
+    expect(recovered.attempts[0]?.participantMetrics?.executionMs).toBe(0);
+    expect(recovered.attempts[0]?.totalWallMs).toBe(2000);
     expect(recovered.participantMetrics?.tokens.cachedInputTokens).toBe(1);
     expect(ledger.listTrialEvents(trial.id).map((event) => event.type)).toEqual(["turn.completed", "benchmark.recovered"]);
     expect(ledger.startTrial(trial.id, "owner-b", "attempt-b", now)).toBe(true);
@@ -99,8 +102,8 @@ describe("SqliteBenchmarkLedger", () => {
     expect(ledger.claimBenchmark(benchmark.id, "owner-a", "2026-08-21T00:00:01.000Z")).toBe(true);
     const trial = ledger.listTrials(benchmark.id)[0]!;
     expect(ledger.startTrial(trial.id, "owner-a", "attempt-a", now)).toBe(true);
-    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "first", payload: "one" });
-    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "second", payload: "two" });
+    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "first", payload: JSON.stringify({ sequence: "one" }) });
+    ledger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, type: "second", payload: JSON.stringify({ sequence: "two" }) });
     now = "2026-08-21T00:00:02.000Z";
     expect(ledger.claimBenchmark(benchmark.id, "owner-b", "2026-08-21T00:05:00.000Z")).toBe(true);
     expect(ledger.startTrial(trial.id, "owner-b", "attempt-b", now)).toBe(true);
@@ -110,6 +113,7 @@ describe("SqliteBenchmarkLedger", () => {
     const completedAttempt = { ...runningAttempt, status: "completed" as const, completedAt: now, participantMetrics: metrics, verification, diffPatch: "patch" };
     expect(ledger.finishParticipant({ trialId: trial.id, ownerToken: "owner-a", autoRunId: null, attempt: completedAttempt, participantMetrics: metrics, verification, diffPatch: "patch", completedAt: now })).toBe(false);
     expect(ledger.listTrialEvents(trial.id).map((event) => event.type)).toEqual(["first", "second", "benchmark.recovered"]);
+    expect(ledger.listTrialEvents(trial.id).slice(0, 2).map((event) => event.payload)).toEqual([JSON.stringify({ sequence: "one" }), JSON.stringify({ sequence: "two" })]);
     ledger.close();
   });
 });

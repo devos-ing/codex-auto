@@ -8,9 +8,12 @@ import type {
   CompleteEvaluation,
   FinishParticipant,
   InvalidateTrial,
+  ParticipantMetrics,
   UpdateBenchmarkAttempt,
 } from "./benchmark.ts";
 import type { TrialScheduleItem } from "./schedule.ts";
+
+export type InterruptedMetricsAggregator = (eventPayloads: string[]) => ParticipantMetrics;
 
 export type BenchmarkLedger = {
   createBenchmark(input: BenchmarkCreate, schedule: TrialScheduleItem[]): BenchmarkRun;

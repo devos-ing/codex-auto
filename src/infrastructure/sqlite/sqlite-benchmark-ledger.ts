@@ -23,8 +23,7 @@ import {
   type InvalidateTrial,
   type UpdateBenchmarkAttempt,
 } from "../../features/benchmark/benchmark.ts";
-import type { BenchmarkLedger } from "../../features/benchmark/benchmark-ledger.ts";
-import { aggregateParticipantMetrics, countCompletedInvocations } from "../../features/benchmark/metrics.ts";
+import type { BenchmarkLedger, InterruptedMetricsAggregator } from "../../features/benchmark/benchmark-ledger.ts";
 import type { TrialScheduleItem } from "../../features/benchmark/schedule.ts";
 
 const BenchmarkRunRowSchema = z.object({
@@ -45,7 +44,7 @@ const ClaimRowSchema = z.object({ ownerToken: z.string().nullable(), leaseExpire
 type BenchmarkRunRow = z.infer<typeof BenchmarkRunRowSchema>;
 type BenchmarkTrialRow = z.infer<typeof BenchmarkTrialRowSchema>;
 type BenchmarkEventRow = z.infer<typeof BenchmarkEventRowSchema>;
-type LedgerOptions = { clock?: () => string; createId?: () => string };
+type LedgerOptions = { clock?: () => string; createId?: () => string; aggregateInterruptedMetrics?: InterruptedMetricsAggregator };
 
 const RUN_COLUMNS = `
   id, task, repo_path AS repoPath, base_commit AS baseCommit, mode,
@@ -65,12 +64,14 @@ export class SqliteBenchmarkLedger implements BenchmarkLedger {
   readonly #database: Database;
   readonly #clock: () => string;
   readonly #createId: () => string;
+  readonly #aggregateInterruptedMetrics: InterruptedMetricsAggregator | null;
 
   constructor(path: string, options: LedgerOptions = {}) {
     mkdirSync(dirname(path), { recursive: true });
     this.#database = new Database(path, { create: true, strict: true });
     this.#clock = options.clock ?? (() => new Date().toISOString());
     this.#createId = options.createId ?? (() => crypto.randomUUID());
+    this.#aggregateInterruptedMetrics = options.aggregateInterruptedMetrics ?? null;
     this.#migrate();
   }
 
@@ -205,12 +206,12 @@ export class SqliteBenchmarkLedger implements BenchmarkLedger {
       }
       const payloads = events.slice(eventStart).map((event) => event.payload);
       const runningAttempt = trial.attempts.find((attempt) => attempt.status === "running");
-      const executionMs = runningAttempt === undefined ? 0 : Math.max(0, Date.parse(now) - Date.parse(runningAttempt.startedAt));
-      const participantMetrics = aggregateParticipantMetrics(payloads, countCompletedInvocations(payloads), executionMs);
+      const totalWallMs = runningAttempt === undefined ? 0 : Math.max(0, Date.parse(now) - Date.parse(runningAttempt.startedAt));
+      const participantMetrics = this.#aggregateInterruptedMetrics?.(payloads) ?? null;
       const attempts = trial.attempts.map((attempt) => attempt.status === "running"
-        ? BenchmarkAttemptSchema.parse({ ...attempt, status: "interrupted", completedAt: now, error: "Recovered after stale lease.", participantMetrics, totalWallMs: executionMs })
+        ? BenchmarkAttemptSchema.parse({ ...attempt, status: "interrupted", completedAt: now, error: "Recovered after stale lease.", participantMetrics, totalWallMs })
         : attempt);
-      this.#database.query<void, [string, string, string, string]>(`UPDATE benchmark_trials SET status = 'interrupted', attempt_json = ?, participant_metrics_json = ?, error = 'Recovered after stale lease.', completed_at = ? WHERE id = ?`).run(JSON.stringify(attempts), JSON.stringify(participantMetrics), now, trial.id);
+      this.#database.query<void, [string, string | null, string, string]>(`UPDATE benchmark_trials SET status = 'interrupted', attempt_json = ?, participant_metrics_json = ?, error = 'Recovered after stale lease.', completed_at = ? WHERE id = ?`).run(JSON.stringify(attempts), participantMetrics === null ? null : JSON.stringify(participantMetrics), now, trial.id);
       this.#database.query<void, [string, string, string, string]>(`INSERT INTO benchmark_events(benchmark_id, trial_id, event_type, payload_json, created_at) VALUES (?, ?, 'benchmark.recovered', ?, ?)`).run(benchmarkId, trial.id, JSON.stringify({ previousOwner, reason: "stale_lease" }), now);
     }
   }

@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+export const JsonPayloadSchema = z.string().superRefine((payload, context) => {
+  try {
+    JSON.parse(payload);
+  } catch {
+    context.addIssue({ code: "custom", message: "Event payload must be valid JSON." });
+  }
+});
+
 export const BenchmarkModeSchema = z.enum(["trial", "publish"]);
 export const BenchmarkVariantSchema = z.enum(["auto", "normal"]);
 export const BenchmarkStatusSchema = z.enum([
@@ -20,9 +28,11 @@ export const BenchmarkTrialStatusSchema = z.enum([
   "interrupted",
 ]);
 
+export const BenchmarkEffortSchema = z.enum(["low", "medium", "high", "xhigh"]);
+
 export const BenchmarkBaselineSchema = z.object({
   model: z.string().min(1),
-  effort: z.enum(["low", "medium", "high", "xhigh"]),
+  effort: BenchmarkEffortSchema,
 });
 
 export const BenchmarkEnvironmentSchema = z.object({
@@ -49,7 +59,7 @@ export const ParticipantMetricsSchema = z.object({
 export const StageMetricsSchema = z.object({
   stage: z.string().min(1),
   modelRole: z.enum(["luna", "terra", "sol"]),
-  effort: z.enum(["low", "medium", "high", "xhigh"]),
+  effort: BenchmarkEffortSchema,
   tokens: TokenMetricsSchema,
   reconnectCount: z.number().int().min(0),
   executionMs: z.number().min(0),
@@ -192,7 +202,7 @@ export const AppendTrialEventSchema = z.object({
   benchmarkId: z.string().min(1),
   trialId: z.string().min(1),
   type: z.string().min(1),
-  payload: z.string(),
+  payload: JsonPayloadSchema,
 });
 
 export const BenchmarkEventSchema = AppendTrialEventSchema.extend({

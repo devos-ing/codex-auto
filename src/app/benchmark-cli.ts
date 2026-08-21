@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { BenchmarkRequestSchema, type BenchmarkCoordinator, type BenchmarkRequest } from "../features/benchmark/benchmark-coordinator.ts";
 import type { BenchmarkLedger } from "../features/benchmark/benchmark-ledger.ts";
-import { BenchmarkRunSchema } from "../features/benchmark/benchmark.ts";
+import { BenchmarkEffortSchema, BenchmarkModeSchema, BenchmarkRunSchema } from "../features/benchmark/benchmark.ts";
 import { buildBenchmarkReport, renderBenchmarkJson, renderBenchmarkMarkdown } from "../features/benchmark/report.ts";
 import type { Terminal } from "./cli-app.ts";
 
@@ -24,10 +24,10 @@ function parseTask(argv: string[]): BenchmarkRequest {
       if (option === "--repo") repoPath = value;
       if (option === "--base") baseRef = value;
       if (option === "--verify") acceptanceCommands.push(value);
-      if (option === "--mode") mode = z.enum(["trial", "publish"]).parse(value);
+      if (option === "--mode") mode = BenchmarkModeSchema.parse(value);
       if (option === "--repeat") repetitionOverride = z.coerce.number().int().positive().parse(value);
       if (option === "--model") model = value;
-      if (option === "--effort") effort = z.enum(["low", "medium", "high", "xhigh"]).parse(value);
+      if (option === "--effort") effort = BenchmarkEffortSchema.parse(value);
       continue;
     }
     throw new Error(`Unsupported option: ${option}`);

@@ -6,6 +6,7 @@ import { runCli, type Terminal } from "./app/cli-app.ts";
 import { runBenchmarkCli } from "./app/benchmark-cli.ts";
 import { AutoBenchmarkParticipant } from "./app/auto-benchmark-participant.ts";
 import { BenchmarkCoordinator } from "./features/benchmark/benchmark-coordinator.ts";
+import { aggregateInterruptedMetrics } from "./features/benchmark/metrics.ts";
 import { runDoctor } from "./features/doctor/doctor.ts";
 import { Orchestrator } from "./features/orchestration/orchestrator.ts";
 import { BunCodexProcessRunner } from "./infrastructure/codex/codex-process.ts";
@@ -30,7 +31,7 @@ async function main(): Promise<number> {
     process.env.CODEX_AUTO_SKILLS_ROOT ?? join(homedir(), ".agents", "skills"),
   );
   const ledger = new SqliteRunLedger(join(applicationHome, "runs.sqlite"));
-  const benchmarkLedger = new SqliteBenchmarkLedger(join(applicationHome, "runs.sqlite"));
+  const benchmarkLedger = new SqliteBenchmarkLedger(join(applicationHome, "runs.sqlite"), { aggregateInterruptedMetrics });
   const processRunner = new BunCodexProcessRunner(join(applicationHome, "tmp"));
   const executor = new CodexStageExecutor(processRunner, {
     luna: process.env.CODEX_AUTO_MODEL_LUNA ?? "gpt-5.6-luna",

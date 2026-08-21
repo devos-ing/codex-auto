@@ -21,4 +21,8 @@ describe("benchmark metrics", () => {
     expect(median(values)).toBe(4);
     expect(values).toEqual([9, 1, 5, 3]);
   });
+
+  test("rejects malformed persisted event JSON", () => {
+    expect(() => aggregateParticipantMetrics(["not-json"], 0, 0)).toThrow();
+  });
 });
