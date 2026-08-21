@@ -1,0 +1,178 @@
+import { z } from "zod";
+import type { Orchestrator } from "../features/orchestration/orchestrator.ts";
+import type { DoctorReport } from "../features/doctor/doctor.ts";
+import type { RunLedger } from "../features/runs/run-ledger.ts";
+import type { Run } from "../features/runs/run.ts";
+import { TaskClassificationSchema } from "../features/routing/classification.ts";
+import { planRoute } from "../features/routing/route-policy.ts";
+
+export type Terminal = {
+  write(line: string): void;
+  writeError(line: string): void;
+};
+
+type CliDependencies = {
+  ledger: RunLedger;
+  orchestrator: Orchestrator;
+  terminal: Terminal;
+  doctor: () => Promise<DoctorReport>;
+};
+
+const RunArgumentsSchema = z.object({
+  task: z.string().trim().min(1),
+  repoPath: z.string().min(1),
+  autoApprove: z.boolean(),
+  dryRun: z.boolean(),
+  explain: z.boolean(),
+});
+
+type RunArguments = z.infer<typeof RunArgumentsSchema>;
+
+const commands = new Set(["run", "resume", "approve", "status", "doctor", "help"]);
+
+function parseRunArguments(argv: string[]): RunArguments {
+  const args = argv[0] === "run" ? argv.slice(1) : argv;
+  const taskParts: string[] = [];
+  let repoPath = process.cwd();
+  let autoApprove = false;
+  let dryRun = false;
+  let explain = false;
+
+  for (let index = 0; index < args.length; index += 1) {
+    const value = args[index];
+    if (value === "--repo") {
+      const path = args[index + 1];
+      if (path === undefined) throw new Error("--repo requires a path.");
+      repoPath = path;
+      index += 1;
+    } else if (value === "--yes") {
+      autoApprove = true;
+    } else if (value === "--dry-run") {
+      dryRun = true;
+    } else if (value === "--explain") {
+      explain = true;
+    } else if (value?.startsWith("--")) {
+      throw new Error(`Unsupported option: ${value}`);
+    } else if (value !== undefined) {
+      taskParts.push(value);
+    }
+  }
+
+  return RunArgumentsSchema.parse({
+    task: taskParts.join(" "),
+    repoPath,
+    autoApprove,
+    dryRun,
+    explain,
+  });
+}
+
+function renderRun(run: Run, terminal: Terminal, explain: boolean): void {
+  terminal.write(`Run ${run.id}: ${run.status}`);
+  if (run.route !== null) {
+    terminal.write(
+      `Route: ${run.route.stages
+        .map((stage) => `${stage.kind}=${stage.modelRole}/${stage.effort}/${stage.skill ?? "none"}`)
+        .join(" -> ")}`,
+    );
+    if (explain) {
+      for (const receipt of run.route.receipts) {
+        terminal.write(`[${receipt.ruleId}] ${receipt.stage}: ${receipt.reason}`);
+      }
+    }
+  }
+  if (run.status === "awaiting_approval") {
+    terminal.write(`Continue workspace writes: codex-auto approve ${run.id}`);
+  }
+  if (run.status === "needs_decision") {
+    terminal.write(`Human decision required before run ${run.id} can continue.`);
+  }
+}
+
+function printHelp(terminal: Terminal): void {
+  terminal.write("Usage:");
+  terminal.write('  codex-auto "task" [--repo PATH] [--yes] [--explain]');
+  terminal.write('  codex-auto run "task" [--repo PATH] [--dry-run]');
+  terminal.write("  codex-auto approve RUN_ID");
+  terminal.write("  codex-auto resume RUN_ID");
+  terminal.write("  codex-auto status [RUN_ID]");
+  terminal.write("  codex-auto doctor");
+}
+
+export async function runCli(argv: string[], dependencies: CliDependencies): Promise<number> {
+  if (argv.length === 0 || argv[0] === "help" || argv[0] === "--help") {
+    printHelp(dependencies.terminal);
+    return 0;
+  }
+
+  try {
+    const command = argv[0];
+    if (command === "doctor") {
+      const report = await dependencies.doctor();
+      for (const item of report.checks) {
+        dependencies.terminal.write(`${item.status === "ok" ? "✓" : "✗"} ${item.name}: ${item.detail}`);
+        if (item.action !== null) dependencies.terminal.write(`  Fix: ${item.action}`);
+      }
+      return report.ok ? 0 : 1;
+    }
+
+    if (command === "status") {
+      const id = argv[1];
+      if (id === undefined) {
+        for (const run of dependencies.ledger.listRuns()) renderRun(run, dependencies.terminal, false);
+        return 0;
+      }
+      const run = dependencies.ledger.getRun(id);
+      if (run === null) throw new Error(`Run not found: ${id}`);
+      renderRun(run, dependencies.terminal, true);
+      return 0;
+    }
+
+    if (command === "approve" || command === "resume") {
+      const id = argv[1];
+      if (id === undefined) throw new Error(`${command} requires a run ID.`);
+      if (command === "approve") dependencies.ledger.approveRun(id);
+      const run = await dependencies.orchestrator.process(id);
+      renderRun(run, dependencies.terminal, true);
+      return run.status === "failed" ? 1 : 0;
+    }
+
+    if (command !== "run" && commands.has(command ?? "")) {
+      throw new Error(`Unsupported command: ${command}`);
+    }
+
+    const input = parseRunArguments(argv);
+    const created = dependencies.ledger.createRun({
+      task: input.task,
+      repoPath: input.repoPath,
+      autoApprove: input.autoApprove,
+    });
+    if (input.dryRun) {
+      const classification = TaskClassificationSchema.parse({
+        taskType: "feature",
+        scope: "medium",
+        ambiguity: 6,
+        architectureRisk: 6,
+        needsRepoResearch: true,
+        securitySensitive: false,
+        concurrencySensitive: false,
+        irreversibleChange: false,
+      });
+      dependencies.ledger.saveClassificationAndRoute(
+        created.id,
+        classification,
+        planRoute(classification),
+      );
+      dependencies.ledger.updateProgress(created.id, "dry_run", 0, null);
+      renderRun(dependencies.ledger.getRun(created.id) ?? created, dependencies.terminal, true);
+      return 0;
+    }
+
+    const processed = await dependencies.orchestrator.process(created.id);
+    renderRun(processed, dependencies.terminal, input.explain);
+    return processed.status === "failed" ? 1 : 0;
+  } catch {
+    dependencies.terminal.writeError("Command failed. Run with --help to inspect supported usage.");
+    return 1;
+  }
+}

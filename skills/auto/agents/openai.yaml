@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex Auto"
+  short_description: "Route engineering tasks through Codex Auto"
+  default_prompt: "Use $auto to run this engineering task with automatic model and skill routing."
