@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { TaskClassification } from "./classification.ts";
 
 export const ModelRoleSchema = z.enum(["luna", "terra", "sol"]);
-export const ReasoningEffortSchema = z.enum(["medium", "high"]);
+export const ReasoningEffortSchema = z.enum(["low", "medium", "high", "xhigh"]);
 export const StageKindSchema = z.enum([
   "classify",
   "grill",

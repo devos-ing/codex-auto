@@ -36,6 +36,15 @@ describe("Codex process protocol", () => {
     ]);
   });
 
+  test("omits structured output flags for a normal direct run", () => {
+    const args = buildCodexArgs({
+      model: "gpt-5.6-terra", effort: "high", sandbox: "workspace-write",
+      cwd: "/workspace/product", outputSchemaPath: null, outputPath: "/tmp/output.txt",
+    });
+    expect(args).not.toContain("--output-schema");
+    expect(args).toContain("--output-last-message");
+  });
+
   test("validates each JSONL event with Zod", () => {
     expect(
       parseJsonlEvents('{"type":"thread.started","thread_id":"abc"}\n{"type":"turn.completed"}\n'),

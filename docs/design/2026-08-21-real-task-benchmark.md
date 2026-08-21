@@ -59,6 +59,7 @@ The CLI returns a durable benchmark ID. The user can then run:
 
 ```bash
 codex-auto benchmark status <benchmark-id>
+codex-auto benchmark approve <benchmark-id>
 codex-auto benchmark resume <benchmark-id>
 codex-auto benchmark report <benchmark-id> --format markdown
 ```
@@ -155,6 +156,8 @@ Results are classified as:
   prevented a valid quality observation;
 - `interrupted`: execution stopped before a terminal result and can be explicitly
   resumed.
+
+`ready_for_evaluation` is the internal post-verification state. It retains participant evidence until the blind evaluation completes.
 
 Summary comparison proceeds in this order:
 

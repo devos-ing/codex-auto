@@ -29,3 +29,19 @@ A structured request emitted when a stage cannot continue without a different ro
 ### Route receipt
 
 The explainable record of which policy rule selected a stage, skill, model role, and reasoning effort.
+
+### Benchmark
+
+A durable paired Auto-versus-Normal experiment rooted at one immutable commit.
+
+### Trial and variant
+
+A trial is one isolated candidate worktree. Its variant is either the full Auto route or one ordinary direct Codex run.
+
+### Participant metrics and evaluator metrics
+
+Participant metrics measure the candidate run. Evaluator metrics measure the separate blind review and never count toward either candidate.
+
+### Invalid trial
+
+A trial with no valid quality observation because infrastructure, authentication, network, or process startup failed.

@@ -16,6 +16,7 @@ type CliDependencies = {
   orchestrator: Orchestrator;
   terminal: Terminal;
   doctor: () => Promise<DoctorReport>;
+  benchmark: (argv: string[]) => Promise<number>;
 };
 
 const RunArgumentsSchema = z.object({
@@ -97,6 +98,8 @@ function printHelp(terminal: Terminal): void {
   terminal.write("  codex-auto resume RUN_ID");
   terminal.write("  codex-auto status [RUN_ID]");
   terminal.write("  codex-auto doctor");
+  terminal.write('  codex-auto benchmark task "TASK" --verify COMMAND [--keep-worktrees]');
+  terminal.write("  codex-auto benchmark approve|status|resume|report BENCHMARK_ID");
 }
 
 export async function runCli(argv: string[], dependencies: CliDependencies): Promise<number> {
@@ -107,10 +110,11 @@ export async function runCli(argv: string[], dependencies: CliDependencies): Pro
 
   try {
     const command = argv[0];
+    if (command === "benchmark") return dependencies.benchmark(argv.slice(1));
     if (command === "doctor") {
       const report = await dependencies.doctor();
       for (const item of report.checks) {
-        dependencies.terminal.write(`${item.status === "ok" ? "✓" : "✗"} ${item.name}: ${item.detail}`);
+        dependencies.terminal.write(`${item.status === "ok" ? "✓" : item.status === "warning" ? "!" : "✗"} ${item.name}: ${item.detail}`);
         if (item.action !== null) dependencies.terminal.write(`  Fix: ${item.action}`);
       }
       return report.ok ? 0 : 1;

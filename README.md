@@ -70,6 +70,20 @@ codex-auto "add team invitations" --yes
 
 默认 SQLite ledger 位于 `~/.codex-auto/runs.sqlite`。自动化和测试可用 `CODEX_AUTO_HOME` 改写位置；模型 ID 可分别通过 `CODEX_AUTO_MODEL_LUNA`、`CODEX_AUTO_MODEL_TERRA`、`CODEX_AUTO_MODEL_SOL` 覆盖。
 
+## Real-task benchmarks
+
+Benchmarks compare a complete Auto route with one direct Codex run from fresh worktrees at the same commit. The first command records an approval-gated benchmark; it never merges either candidate.
+
+```bash
+codex-auto benchmark task \
+  "Isolate each Codex stage's skills and plugin context" \
+  --repo . \
+  --base HEAD \
+  --verify "bun run check"
+```
+
+The command returns a durable ID in `awaiting_approval`. Inspect the planned participant count, then explicitly run `codex-auto benchmark approve <benchmark-id>` to permit temporary candidate writes. See [benchmarking.md](docs/benchmarking.md) for the full operator workflow.
+
 ## 流程
 
 ```mermaid

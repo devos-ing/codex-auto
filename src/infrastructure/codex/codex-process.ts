@@ -17,7 +17,7 @@ export const CodexProcessRequestSchema = z.object({
   sandbox: StageAccessSchema,
   cwd: z.string().min(1),
   prompt: z.string().min(1),
-  outputSchemaJson: z.string().min(1),
+  outputSchemaJson: z.string().min(1).nullable(),
 });
 
 export const CodexProcessResultSchema = z.object({
@@ -30,7 +30,7 @@ const CodexArgumentInputSchema = CodexProcessRequestSchema.pick({
   sandbox: true,
   cwd: true,
 }).extend({
-  outputSchemaPath: z.string().min(1),
+  outputSchemaPath: z.string().min(1).nullable(),
   outputPath: z.string().min(1),
 });
 
@@ -41,7 +41,7 @@ type CodexArgumentInput = z.infer<typeof CodexArgumentInputSchema>;
 
 export function buildCodexArgs(input: CodexArgumentInput): string[] {
   const value = CodexArgumentInputSchema.parse(input);
-  return [
+  const argumentsList = [
     "codex",
     "exec",
     "--json",
@@ -53,12 +53,13 @@ export function buildCodexArgs(input: CodexArgumentInput): string[] {
     value.sandbox,
     "--cd",
     value.cwd,
-    "--output-schema",
-    value.outputSchemaPath,
     "--output-last-message",
     value.outputPath,
     "-",
   ];
+  return value.outputSchemaPath === null
+    ? argumentsList
+    : [...argumentsList.slice(0, -3), "--output-schema", value.outputSchemaPath, ...argumentsList.slice(-3)];
 }
 
 export function parseJsonlEvents(jsonl: string): CodexJsonEvent[] {
@@ -105,13 +106,13 @@ export class BunCodexProcessRunner {
     const outputPath = join(directory, "final-output.json");
 
     try {
-      await writeFile(outputSchemaPath, value.outputSchemaJson, "utf8");
+      if (value.outputSchemaJson !== null) await writeFile(outputSchemaPath, value.outputSchemaJson, "utf8");
       const args = buildCodexArgs({
         model: value.model,
         effort: value.effort,
         sandbox: value.sandbox,
         cwd: value.cwd,
-        outputSchemaPath,
+        outputSchemaPath: value.outputSchemaJson === null ? null : outputSchemaPath,
         outputPath,
       });
       const process = Bun.spawn(args, {

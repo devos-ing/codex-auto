@@ -59,6 +59,7 @@ describe("CLI application", () => {
         orchestrator,
         terminal,
         doctor: async () => ({ ok: true, checks: [] }),
+        benchmark: async () => 0,
       },
     );
 
@@ -94,6 +95,7 @@ describe("CLI application", () => {
           writeError: (line) => lines.push(`ERROR: ${line}`),
         },
         doctor: async () => ({ ok: true, checks: [] }),
+        benchmark: async () => 0,
       },
     );
 

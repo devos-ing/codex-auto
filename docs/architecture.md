@@ -8,8 +8,13 @@ Codex Auto is a single-package modular monolith. Feature modules depend on share
 - `features/runs`: Zod run model and public ledger operations.
 - `features/orchestration`: conditional state machine, stage prompts, Context Packets, approval, resume, and escalation.
 - `features/doctor`: local dependency diagnostics and installation guidance.
+- `features/benchmark`: durable paired scheduling, state transitions, metrics, comparison rules, and report rendering behind injected ports.
 - `infrastructure/sqlite`: Bun SQLite implementation of the run ledger and migrations.
+- `infrastructure/sqlite/sqlite-benchmark-ledger`: a separate SQLite benchmark adapter on the same WAL database.
 - `infrastructure/codex`: argument-safe `codex exec --json` adapter and structured output files.
+- `infrastructure/git`: isolated Git worktree creation, patch capture, and removal.
+- `infrastructure/system`: acceptance-command verification, immutable environment probes, and doctor filesystem probes.
+- `app/auto-benchmark-participant` and the direct participant/evaluator adapters translate the ordinary run ledger and Codex process boundary into benchmark ports.
 - `infrastructure/system`: concrete dependency probes used by `doctor`.
 - `app`: CLI parsing, output formatting, and dependency composition.
 
@@ -18,6 +23,8 @@ Codex Auto is a single-package modular monolith. Feature modules depend on share
 `cli → features → shared contracts ← infrastructure`
 
 Features do not import Bun SQLite or spawn processes. No stage sees another stage's transcript; the orchestrator passes validated Context Packets and route receipts only.
+
+The CLI composition root wires Git worktrees, both SQLite ledgers, Auto and direct participants, the verifier, evaluator, and environment probe. Benchmark feature code owns the cleanup decision; Git infrastructure performs removal only when requested by the feature.
 
 ## Data flow
 

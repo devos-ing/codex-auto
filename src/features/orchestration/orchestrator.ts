@@ -57,7 +57,7 @@ export class Orchestrator {
     this.#heartbeatIntervalMs = options.heartbeatIntervalMs ?? 60_000;
   }
 
-  async process(runId: string): Promise<Run> {
+  async process(runId: string, signal?: AbortSignal): Promise<Run> {
     const initial = this.#requireRun(runId);
     if (
       initial.status === "completed" ||
@@ -73,6 +73,9 @@ export class Orchestrator {
     }
 
     const controller = new AbortController();
+    const abortFromCaller = () => controller.abort();
+    signal?.addEventListener("abort", abortFromCaller, { once: true });
+    if (signal?.aborted) controller.abort();
     const heartbeat = setInterval(() => {
       if (!this.#ledger.renewClaim(runId, ownerToken, this.#nextLeaseExpiry())) {
         controller.abort();
@@ -144,6 +147,7 @@ export class Orchestrator {
       return this.#requireRun(runId);
     } finally {
       clearInterval(heartbeat);
+      signal?.removeEventListener("abort", abortFromCaller);
       this.#ledger.releaseRun(runId, ownerToken);
     }
   }

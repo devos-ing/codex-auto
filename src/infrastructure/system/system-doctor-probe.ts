@@ -1,4 +1,5 @@
-import { stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { DoctorProbe } from "../../features/doctor/doctor.ts";
 
 export const systemDoctorProbe: DoctorProbe = {
@@ -16,6 +17,14 @@ export const systemDoctorProbe: DoctorProbe = {
       return true;
     } catch {
       return false;
+    }
+  },
+  listDirectories: async (path) => {
+    try {
+      const entries = await readdir(path, { withFileTypes: true });
+      return entries.filter((entry) => entry.isDirectory()).map((entry) => join(path, entry.name));
+    } catch {
+      return [];
     }
   },
 };
