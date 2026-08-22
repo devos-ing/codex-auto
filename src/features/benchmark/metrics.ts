@@ -44,7 +44,10 @@ export function aggregateParticipantMetrics(
 }
 
 export function countCompletedInvocations(eventPayloads: string[]): number {
-  return eventPayloads.reduce((count, payload) => count + (UsageEventSchema.safeParse(JSON.parse(payload)).success ? 1 : 0), 0);
+  return eventPayloads.reduce(
+    (count, payload) => count + (UsageEventSchema.safeParse(JSON.parse(payload)).success ? 1 : 0),
+    0,
+  );
 }
 
 export function aggregateInterruptedMetrics(eventPayloads: string[], executionMs: number): ParticipantMetrics {

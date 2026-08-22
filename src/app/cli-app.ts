@@ -1,3 +1,5 @@
+import chalk from "chalk";
+import { parseArgs } from "citty";
 import { z } from "zod";
 import type { Orchestrator } from "../features/orchestration/orchestrator.ts";
 import type { DoctorReport } from "../features/doctor/doctor.ts";
@@ -31,41 +33,37 @@ type RunArguments = z.infer<typeof RunArgumentsSchema>;
 
 const commands = new Set(["run", "resume", "approve", "status", "doctor", "help"]);
 
+function rejectUnsupportedOptions(args: string[], supported: Set<string>): void {
+  for (const value of args) {
+    if (!value.startsWith("-")) continue;
+    const name = value.replace(/^-+/, "").split("=", 1)[0];
+    if (name === undefined || !supported.has(name)) throw new Error(`Unsupported option: ${value}`);
+  }
+}
+
 function parseRunArguments(argv: string[]): RunArguments {
   const args = argv[0] === "run" ? argv.slice(1) : argv;
-  const taskParts: string[] = [];
-  let repoPath = process.cwd();
-  let autoApprove = false;
-  let dryRun = false;
-  let explain = false;
-
-  for (let index = 0; index < args.length; index += 1) {
-    const value = args[index];
-    if (value === "--repo") {
-      const path = args[index + 1];
-      if (path === undefined) throw new Error("--repo requires a path.");
-      repoPath = path;
-      index += 1;
-    } else if (value === "--yes") {
-      autoApprove = true;
-    } else if (value === "--dry-run") {
-      dryRun = true;
-    } else if (value === "--explain") {
-      explain = true;
-    } else if (value?.startsWith("--")) {
-      throw new Error(`Unsupported option: ${value}`);
-    } else if (value !== undefined) {
-      taskParts.push(value);
-    }
-  }
+  rejectUnsupportedOptions(args, new Set(["repo", "yes", "y", "dry-run", "explain"]));
+  const parsed = parseArgs(args, {
+    repo: { type: "string", default: process.cwd() },
+    yes: { type: "boolean", alias: "y" },
+    "dry-run": { type: "boolean" },
+    explain: { type: "boolean" },
+  });
 
   return RunArgumentsSchema.parse({
-    task: taskParts.join(" "),
-    repoPath,
-    autoApprove,
-    dryRun,
-    explain,
+    task: parsed._.join(" "),
+    repoPath: parsed.repo,
+    autoApprove: parsed.yes ?? false,
+    dryRun: parsed["dry-run"] ?? false,
+    explain: parsed.explain ?? false,
   });
+}
+
+function doctorStatus(status: DoctorReport["checks"][number]["status"]): string {
+  if (status === "ok") return chalk.green("✓");
+  if (status === "warning") return chalk.yellow("!");
+  return chalk.red("✗");
 }
 
 function renderRun(run: Run, terminal: Terminal, explain: boolean): void {
@@ -103,7 +101,7 @@ function printHelp(terminal: Terminal): void {
 }
 
 export async function runCli(argv: string[], dependencies: CliDependencies): Promise<number> {
-  if (argv.length === 0 || argv[0] === "help" || argv[0] === "--help") {
+  if (argv.length === 0 || argv[0] === "help" || argv[0] === "--help" || argv[0] === "-h") {
     printHelp(dependencies.terminal);
     return 0;
   }
@@ -114,7 +112,7 @@ export async function runCli(argv: string[], dependencies: CliDependencies): Pro
     if (command === "doctor") {
       const report = await dependencies.doctor();
       for (const item of report.checks) {
-        dependencies.terminal.write(`${item.status === "ok" ? "✓" : item.status === "warning" ? "!" : "✗"} ${item.name}: ${item.detail}`);
+        dependencies.terminal.write(`${doctorStatus(item.status)} ${item.name}: ${item.detail}`);
         if (item.action !== null) dependencies.terminal.write(`  Fix: ${item.action}`);
       }
       return report.ok ? 0 : 1;
@@ -162,11 +160,7 @@ export async function runCli(argv: string[], dependencies: CliDependencies): Pro
         concurrencySensitive: false,
         irreversibleChange: false,
       });
-      dependencies.ledger.saveClassificationAndRoute(
-        created.id,
-        classification,
-        planRoute(classification),
-      );
+      dependencies.ledger.saveClassificationAndRoute(created.id, classification, planRoute(classification));
       dependencies.ledger.updateProgress(created.id, "dry_run", 0, null);
       renderRun(dependencies.ledger.getRun(created.id) ?? created, dependencies.terminal, true);
       return 0;

@@ -15,23 +15,14 @@ export type RunLedger = {
   createRun(input: CreateRun): Run;
   getRun(id: string): Run | null;
   listRuns(limit?: number): Run[];
-  saveClassificationAndRoute(
-    id: string,
-    classification: TaskClassification,
-    route: RoutePlan,
-  ): void;
+  saveClassificationAndRoute(id: string, classification: TaskClassification, route: RoutePlan): void;
   saveOwnedClassificationAndRoute(
     id: string,
     ownerToken: string,
     classification: TaskClassification,
     route: RoutePlan,
   ): boolean;
-  updateProgress(
-    id: string,
-    status: RunStatus,
-    currentStageIndex: number,
-    latestPacket: ContextPacket | null,
-  ): void;
+  updateProgress(id: string, status: RunStatus, currentStageIndex: number, latestPacket: ContextPacket | null): void;
   updateOwnedProgress(
     id: string,
     ownerToken: string,
@@ -44,11 +35,7 @@ export type RunLedger = {
   releaseRun(id: string, ownerToken: string): void;
   renewClaim(id: string, ownerToken: string, leaseExpiresAt: string): boolean;
   beginStage(input: BeginStage): string;
-  completeClassificationStage(
-    id: string,
-    ownerToken: string,
-    output: TaskClassification,
-  ): boolean;
+  completeClassificationStage(id: string, ownerToken: string, output: TaskClassification): boolean;
   completeStage(id: string, ownerToken: string, output: ContextPacket): boolean;
   failStage(id: string, ownerToken: string, error: string): boolean;
   listStageAttempts(runId: string): StageAttempt[];

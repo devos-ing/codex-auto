@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { BenchmarkTrialSchema } from "../../src/features/benchmark/benchmark.ts";
-import {
-  buildTrialSchedule,
-  resolveRepetitionCount,
-} from "../../src/features/benchmark/schedule.ts";
+import { buildTrialSchedule, resolveRepetitionCount } from "../../src/features/benchmark/schedule.ts";
 
 describe("benchmark domain", () => {
   test("alternates Auto and Normal order across repetitions", () => {

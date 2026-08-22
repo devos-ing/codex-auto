@@ -17,12 +17,7 @@ describe("route policy", () => {
 
     const route = planRoute(classification);
 
-    expect(route.stages.map((stage) => stage.kind)).toEqual([
-      "investigate",
-      "plan",
-      "implement",
-      "review",
-    ]);
+    expect(route.stages.map((stage) => stage.kind)).toEqual(["investigate", "plan", "implement", "review"]);
     expect(route.stages.find((stage) => stage.kind === "implement")).toMatchObject({
       skill: "tdd",
       modelRole: "luna",

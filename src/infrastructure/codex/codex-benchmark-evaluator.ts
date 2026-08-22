@@ -9,8 +9,15 @@ type EvaluatorConfig = z.infer<typeof EvaluatorConfigSchema>;
 export class CodexBenchmarkEvaluator implements EvaluationPort {
   readonly #runner: CodexProcessRunner;
   readonly #config: EvaluatorConfig;
-  constructor(runner: CodexProcessRunner, config: EvaluatorConfig) { this.#runner = runner; this.#config = EvaluatorConfigSchema.parse(config); }
-  async evaluate(input: Parameters<EvaluationPort["evaluate"]>[0], emitEvent: Parameters<EvaluationPort["evaluate"]>[1], signal?: AbortSignal): ReturnType<EvaluationPort["evaluate"]> {
+  constructor(runner: CodexProcessRunner, config: EvaluatorConfig) {
+    this.#runner = runner;
+    this.#config = EvaluatorConfigSchema.parse(config);
+  }
+  async evaluate(
+    input: Parameters<EvaluationPort["evaluate"]>[0],
+    emitEvent: Parameters<EvaluationPort["evaluate"]>[1],
+    signal?: AbortSignal,
+  ): ReturnType<EvaluationPort["evaluate"]> {
     const value = EvaluationInputSchema.parse(input);
     const prompt = [
       "Evaluate this candidate patch independently.",
@@ -20,7 +27,18 @@ export class CodexBenchmarkEvaluator implements EvaluationPort {
       `Acceptance evidence:\n${JSON.stringify(value.verification)}`,
       `Patch:\n${value.diffPatch}`,
     ].join("\n\n");
-    const result = await this.#runner.run({ model: this.#config.model, effort: this.#config.effort, sandbox: "read-only", cwd: process.cwd(), prompt, outputSchemaJson: JSON.stringify(z.toJSONSchema(QualityEvaluationSchema)) }, (event) => emitEvent(ParticipantEventSchema.parse({ type: event.type, payload: JSON.stringify(event) })), signal);
+    const result = await this.#runner.run(
+      {
+        model: this.#config.model,
+        effort: this.#config.effort,
+        sandbox: "read-only",
+        cwd: process.cwd(),
+        prompt,
+        outputSchemaJson: JSON.stringify(z.toJSONSchema(QualityEvaluationSchema)),
+      },
+      (event) => emitEvent(ParticipantEventSchema.parse({ type: event.type, payload: JSON.stringify(event) })),
+      signal,
+    );
     return QualityEvaluationSchema.parse(JSON.parse(result.finalOutput));
   }
 }

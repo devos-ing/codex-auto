@@ -12,25 +12,40 @@ export const RunStatusSchema = z.enum([
   "completed",
 ]);
 
-export const EscalationSchema = z.object({
-  reason: z.string().min(1),
-  evidence: z.array(z.string()),
-  affectedPlanStep: z.string().min(1),
-  decisionRequired: z.string().min(1),
-});
+export const EscalationSchema = z
+  .object({
+    reason: z.string().min(1),
+    evidence: z.array(z.string()),
+    affectedPlanStep: z.string().min(1),
+    decisionRequired: z.string().min(1),
+  })
+  .strict();
 
-const PacketBodySchema = z.object({
-  summary: z.string().min(1),
-  decisions: z.array(z.string()),
-  evidence: z.array(z.string()),
-  openQuestions: z.array(z.string()),
-  artifacts: z.array(z.string()),
-});
+export const ReviewFindingPrioritySchema = z.enum(["P0", "P1", "P2", "P3"]);
 
-export const ContextPacketSchema = PacketBodySchema.extend({
-  outcome: z.enum(["completed", "escalate"]),
-  escalation: EscalationSchema.nullable(),
-}).superRefine((packet, context) => {
+export const ReviewFindingSchema = z
+  .object({
+    priority: ReviewFindingPrioritySchema,
+    summary: z.string().min(1),
+    evidence: z.array(z.string().min(1)).min(1),
+    requiredChange: z.string().min(1),
+  })
+  .strict();
+
+const ContextPacketBaseSchema = z
+  .object({
+    summary: z.string().min(1),
+    decisions: z.array(z.string()),
+    evidence: z.array(z.string()),
+    openQuestions: z.array(z.string()),
+    artifacts: z.array(z.string()),
+    outcome: z.enum(["completed", "escalate"]),
+    escalation: EscalationSchema.nullable(),
+    reviewFindings: z.array(ReviewFindingSchema).optional(),
+  })
+  .strict();
+
+function validateEscalation(packet: z.infer<typeof ContextPacketBaseSchema>, context: z.RefinementCtx): void {
   const validCompleted = packet.outcome === "completed" && packet.escalation === null;
   const validEscalation = packet.outcome === "escalate" && packet.escalation !== null;
   if (!validCompleted && !validEscalation) {
@@ -40,7 +55,13 @@ export const ContextPacketSchema = PacketBodySchema.extend({
       message: "Escalation details must match the packet outcome.",
     });
   }
-});
+}
+
+export const ContextPacketSchema = ContextPacketBaseSchema.superRefine(validateEscalation);
+
+export const ReviewContextPacketSchema = ContextPacketBaseSchema.extend({
+  reviewFindings: z.array(ReviewFindingSchema),
+}).superRefine(validateEscalation);
 
 export const RunSchema = z.object({
   id: z.string().min(1),
@@ -100,7 +121,10 @@ export const RunEventSchema = AppendRunEventSchema.extend({
 
 export type RunStatus = z.infer<typeof RunStatusSchema>;
 export type Escalation = z.infer<typeof EscalationSchema>;
+export type ReviewFindingPriority = z.infer<typeof ReviewFindingPrioritySchema>;
+export type ReviewFinding = z.infer<typeof ReviewFindingSchema>;
 export type ContextPacket = z.infer<typeof ContextPacketSchema>;
+export type ReviewContextPacket = z.infer<typeof ReviewContextPacketSchema>;
 export type Run = z.infer<typeof RunSchema>;
 export type CreateRun = z.infer<typeof CreateRunSchema>;
 export type StageAttempt = z.infer<typeof StageAttemptSchema>;

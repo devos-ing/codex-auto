@@ -14,6 +14,7 @@ Reliability is preferred over token efficiency, then speed, then maximum intelli
 - A Luna-medium classifier reports task properties; it never directly selects a model.
 - Pure routing policy selects optional discovery stages, planning, implementation, review, and narrowly scoped escalation.
 - Each stage runs in a fresh `codex exec --json` process and returns a Zod-validated Context Packet.
+- Review returns structured P0-P3 findings. P0, P1, and P2 return the durable run to implementation; a clean or P3-only review completes normally.
 - The SQLite run ledger lives outside the target repository by default and supports status, approval, and resume.
 - `--explain` renders route receipts. `--dry-run` creates and displays a conservative plan without starting Codex.
 - `doctor` checks Bun, Codex CLI, CodeGraph, repository CodeGraph initialization, and Matt Pocock skills before use.
@@ -49,6 +50,7 @@ The classifier returns task type, scope, ambiguity and architecture risk from 0â
 - Plan: `to-spec`, Terra high, read-only.
 - Implementation: `tdd`; Luna high only for small, local, low-risk work, otherwise Terra high; workspace-write.
 - Review: `code-review`, Terra high, read-only.
+- Review findings include priority, summary, concrete evidence, and required change. A blocking review resumes the nearest preceding implementation stage without another approval prompt.
 - An `ESCALATE` packet routes a narrow resolution to `cto`, Sol high, then resumes the interrupted stage. Auto never raises only the reasoning effort on the same model role.
 
 ## State and approval
@@ -56,6 +58,8 @@ The classifier returns task type, scope, ambiguity and architecture risk from 0â
 Runs move conditionally through `created`, active stages, `awaiting_approval`, `needs_decision`, `failed`, and `completed`. Planning pauses for approval unless `--yes` was supplied. `approve` and `resume` continue the same run from the ledger.
 
 Only one process may claim an active run at a time. A stale active claim is returned to a resumable state rather than silently starting a duplicate stage.
+
+Every review-to-implementation transition stores the implementation stage index before starting the revision. SQLite retains every attempt, while stage input includes only the latest completed Context Packet for each stage kind. Review cycles have no numeric attempt cap.
 
 ## Acceptance criteria
 
@@ -65,3 +69,4 @@ Only one process may claim an active run at a time. A stale active claim is retu
 - AC4: the process adapter passes model, effort, skill prompt, sandbox, schema, repository, and JSONL options without shell interpolation and validates output.
 - AC5: `doctor` reports actionable install or initialization commands for missing dependencies.
 - AC6: lint, strict type checking, and tests pass, with source TypeScript banning both prohibited top types.
+- AC7: blocking review findings durably return to implementation with the findings in context; P3-only reviews complete, and repeated review cycles keep stage input bounded.

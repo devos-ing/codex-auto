@@ -4,14 +4,20 @@ import type { WorktreePort } from "../../features/benchmark/ports.ts";
 
 async function runGit(args: string[]): Promise<string> {
   const process = Bun.spawn(["git", ...args], { stdout: "pipe", stderr: "pipe" });
-  const [exitCode, stdout, stderr] = await Promise.all([process.exited, new Response(process.stdout).text(), new Response(process.stderr).text()]);
+  const [exitCode, stdout, stderr] = await Promise.all([
+    process.exited,
+    new Response(process.stdout).text(),
+    new Response(process.stderr).text(),
+  ]);
   if (exitCode !== 0) throw new Error(`Git failed: ${stderr.trim()}`);
   return stdout;
 }
 
 export class GitWorktreeManager implements WorktreePort {
   readonly #worktreeRoot: string;
-  constructor(worktreeRoot: string) { this.#worktreeRoot = resolve(worktreeRoot); }
+  constructor(worktreeRoot: string) {
+    this.#worktreeRoot = resolve(worktreeRoot);
+  }
   async resolveCleanBase(repoPath: string, baseRef: string): Promise<string> {
     const dirty = await runGit(["-C", repoPath, "status", "--porcelain"]);
     if (dirty.trim().length > 0) throw new Error("Repository must be clean before starting a benchmark.");

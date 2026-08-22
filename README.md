@@ -6,29 +6,28 @@ Codex Auto 是一个 Bun/TypeScript CLI：先让分类器描述任务属性，�
 
 ## 先安装系统依赖
 
-请按以下顺序安装；`codex-auto doctor` 会检查同一组依赖并给出修复命令。
+请按以下顺序安装；完整的安装、仓库初始化、验证及升级说明见 [安装与升级指南](docs/installation.md)。`codex-auto doctor` 会检查同一组依赖并给出修复命令。
 
 ```bash
 # 1. Bun
-curl -fsSL https://bun.sh/install | bash
+curl -fsSL https://bun.com/install | bash
 
-# 2. Codex CLI 并登录
-npm install --global @openai/codex
-codex login
+# 2. Codex CLI；安装后运行 codex 完成登录
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
 
 # 3. CodeGraph CLI 与 Codex MCP 配置
-npm install --global @colbymchenry/codegraph
+curl -fsSL https://raw.githubusercontent.com/colbymchenry/codegraph/main/install.sh | sh
 codegraph install --target codex --location global --yes
 
 # 4. Matt Pocock skills
-npx --yes skills@latest add mattpocock/skills --yes --global
+bunx skills@latest add mattpocock/skills --skill '*' --agent codex --global --yes
 ```
 
 进入每个目标代码仓库后，初始化 CodeGraph，并在首次使用 Matt skills 时让 Codex 执行 `$setup-matt-pocock-skills` 完成仓库级配置：
 
 ```bash
 cd /path/to/target-repository
-codegraph init -i
+codegraph init
 ```
 
 ## 安装 Codex Auto
@@ -40,7 +39,7 @@ git clone <codex-auto-repository-url>
 cd codex-auto
 bun install
 bun link
-npx --yes skills@latest add . --skill auto --global --yes
+bunx skills@latest add . --skill auto --agent codex --global --yes
 ```
 
 然后在目标仓库验证：
@@ -103,10 +102,12 @@ flowchart TD
     E -->|ESCALATE with evidence| R[cto · Sol high narrow resolution]
     R --> E
     E --> V[code-review · Terra high]
-    V --> D[Persist completed]
+    V --> F{P0 / P1 / P2 findings?}
+    F -->|yes| E
+    F -->|no · clean or P3 only| D[Persist completed]
 ```
 
-每个方框是新的 `codex exec --json` 进程。阶段之间只传递经过 Zod 验证的 Context Packet，不重放完整 transcript。自动路由中没有 Sol xhigh。
+每个方框是新的 `codex exec --json` 进程。阶段之间只传递经过 Zod 验证的 Context Packet，不重放完整 transcript。审查的 P0/P1/P2 会持久化并回到实现阶段，P3 仅作建议；循环上下文只保留每种阶段的最新 packet，SQLite 仍保存完整历史。自动路由中没有 Sol xhigh。
 
 ## 开发
 

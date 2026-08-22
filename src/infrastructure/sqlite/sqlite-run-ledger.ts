@@ -20,10 +20,7 @@ import {
   type StageAttempt,
 } from "../../features/runs/run.ts";
 import type { RunLedger } from "../../features/runs/run-ledger.ts";
-import {
-  TaskClassificationSchema,
-  type TaskClassification,
-} from "../../features/routing/classification.ts";
+import { TaskClassificationSchema, type TaskClassification } from "../../features/routing/classification.ts";
 import { RoutePlanSchema, type RoutePlan } from "../../features/routing/route-policy.ts";
 
 const RunRowSchema = z.object({
@@ -174,9 +171,11 @@ export class SqliteRunLedger implements RunLedger {
     `);
 
     const versionRow = this.#database
-      .query<z.infer<typeof MigrationVersionRowSchema>, []>(`
+      .query<z.infer<typeof MigrationVersionRowSchema>, []>(
+        `
         SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations
-      `)
+      `,
+      )
       .get();
     const version = MigrationVersionRowSchema.parse(versionRow).version;
     if (version >= 2) return;
@@ -191,15 +190,18 @@ export class SqliteRunLedger implements RunLedger {
       }
       const now = this.#clock();
       this.#database
-        .query<void, [string]>(`
+        .query<void, [string]>(
+          `
           INSERT INTO run_events(run_id, event_type, payload_json, created_at)
           SELECT id, 'run.recovered', '{"reason":"schema_migration_v2"}', ?
           FROM runs
           WHERE status = 'running' AND owner_token IS NULL
-        `)
+        `,
+        )
         .run(now);
       this.#database
-        .query<void, [string]>(`
+        .query<void, [string]>(
+          `
           UPDATE stage_attempts
           SET
             owner_token = COALESCE(owner_token, 'legacy-migration-v2'),
@@ -212,19 +214,24 @@ export class SqliteRunLedger implements RunLedger {
               WHEN status = 'running' THEN COALESCE(completed_at, ?)
               ELSE completed_at
             END
-        `)
+        `,
+        )
         .run(now);
       this.#database
-        .query<void, [string]>(`
+        .query<void, [string]>(
+          `
           UPDATE runs
           SET status = 'created', updated_at = ?
           WHERE status = 'running' AND owner_token IS NULL
-        `)
+        `,
+        )
         .run(now);
       this.#database
-        .query<void, [string]>(`
+        .query<void, [string]>(
+          `
           INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)
-        `)
+        `,
+        )
         .run(now);
     });
     migrateV2.immediate();
@@ -235,21 +242,15 @@ export class SqliteRunLedger implements RunLedger {
     const id = this.#createId();
     const now = this.#clock();
     this.#database
-      .query<void, [string, string, string, number, number, string, string]>(`
+      .query<void, [string, string, string, number, number, string, string]>(
+        `
         INSERT INTO runs(
           id, task, repo_path, status, auto_approve, implementation_approved, created_at, updated_at
         )
         VALUES (?, ?, ?, 'created', ?, ?, ?, ?)
-      `)
-      .run(
-        id,
-        value.task,
-        value.repoPath,
-        value.autoApprove ? 1 : 0,
-        value.autoApprove ? 1 : 0,
-        now,
-        now,
-      );
+      `,
+      )
+      .run(id, value.task, value.repoPath, value.autoApprove ? 1 : 0, value.autoApprove ? 1 : 0, now, now);
     return RunSchema.parse({
       id,
       ...value,
@@ -266,11 +267,13 @@ export class SqliteRunLedger implements RunLedger {
 
   getRun(id: string): Run | null {
     const row = this.#database
-      .query<RunRow, [string]>(`
+      .query<RunRow, [string]>(
+        `
         SELECT ${RUN_COLUMNS}
         FROM runs
         WHERE id = ?
-      `)
+      `,
+      )
       .get(id);
     if (row === null) return null;
     return this.#decodeRunRow(row);
@@ -278,12 +281,14 @@ export class SqliteRunLedger implements RunLedger {
 
   listRuns(limit = 20): Run[] {
     return this.#database
-      .query<RunRow, [number]>(`
+      .query<RunRow, [number]>(
+        `
         SELECT ${RUN_COLUMNS}
         FROM runs
         ORDER BY created_at DESC
         LIMIT ?
-      `)
+      `,
+      )
       .all(limit)
       .map((row) => this.#decodeRunRow(row));
   }
@@ -299,39 +304,27 @@ export class SqliteRunLedger implements RunLedger {
       autoApprove: value.autoApprove === 1,
       implementationApproved: value.implementationApproved === 1,
       classification:
-        value.classificationJson === null
-          ? null
-          : TaskClassificationSchema.parse(JSON.parse(value.classificationJson)),
-      route:
-        value.routeJson === null ? null : RoutePlanSchema.parse(JSON.parse(value.routeJson)),
+        value.classificationJson === null ? null : TaskClassificationSchema.parse(JSON.parse(value.classificationJson)),
+      route: value.routeJson === null ? null : RoutePlanSchema.parse(JSON.parse(value.routeJson)),
       latestPacket:
-        value.latestPacketJson === null
-          ? null
-          : RunSchema.shape.latestPacket.parse(JSON.parse(value.latestPacketJson)),
+        value.latestPacketJson === null ? null : RunSchema.shape.latestPacket.parse(JSON.parse(value.latestPacketJson)),
       createdAt: value.createdAt,
       updatedAt: value.updatedAt,
     });
   }
 
-  saveClassificationAndRoute(
-    id: string,
-    classification: TaskClassification,
-    route: RoutePlan,
-  ): void {
+  saveClassificationAndRoute(id: string, classification: TaskClassification, route: RoutePlan): void {
     const validatedClassification = TaskClassificationSchema.parse(classification);
     const validatedRoute = RoutePlanSchema.parse(route);
     const result = this.#database
-      .query<void, [string, string, string, string]>(`
+      .query<void, [string, string, string, string]>(
+        `
         UPDATE runs
         SET classification_json = ?, route_json = ?, updated_at = ?
         WHERE id = ?
-      `)
-      .run(
-        JSON.stringify(validatedClassification),
-        JSON.stringify(validatedRoute),
-        this.#clock(),
-        id,
-      );
+      `,
+      )
+      .run(JSON.stringify(validatedClassification), JSON.stringify(validatedRoute), this.#clock(), id);
     if (result.changes !== 1) throw new Error(`Run not found: ${id}`);
   }
 
@@ -344,38 +337,31 @@ export class SqliteRunLedger implements RunLedger {
     const validatedClassification = TaskClassificationSchema.parse(classification);
     const validatedRoute = RoutePlanSchema.parse(route);
     const result = this.#database
-      .query<void, [string, string, string, string, string]>(`
+      .query<void, [string, string, string, string, string]>(
+        `
         UPDATE runs
         SET classification_json = ?, route_json = ?, updated_at = ?
         WHERE id = ? AND owner_token = ?
-      `)
-      .run(
-        JSON.stringify(validatedClassification),
-        JSON.stringify(validatedRoute),
-        this.#clock(),
-        id,
-        ownerToken,
-      );
+      `,
+      )
+      .run(JSON.stringify(validatedClassification), JSON.stringify(validatedRoute), this.#clock(), id, ownerToken);
     return result.changes === 1;
   }
 
-  updateProgress(
-    id: string,
-    status: RunStatus,
-    currentStageIndex: number,
-    latestPacket: ContextPacket | null,
-  ): void {
+  updateProgress(id: string, status: RunStatus, currentStageIndex: number, latestPacket: ContextPacket | null): void {
     const values = RunSchema.pick({
       status: true,
       currentStageIndex: true,
       latestPacket: true,
     }).parse({ status, currentStageIndex, latestPacket });
     const result = this.#database
-      .query<void, [string, number, string | null, string, string]>(`
+      .query<void, [string, number, string | null, string, string]>(
+        `
         UPDATE runs
         SET status = ?, current_stage_index = ?, latest_packet_json = ?, updated_at = ?
         WHERE id = ?
-      `)
+      `,
+      )
       .run(
         values.status,
         values.currentStageIndex,
@@ -399,11 +385,13 @@ export class SqliteRunLedger implements RunLedger {
       latestPacket: true,
     }).parse({ status, currentStageIndex, latestPacket });
     const result = this.#database
-      .query<void, [string, number, string | null, string, string, string]>(`
+      .query<void, [string, number, string | null, string, string, string]>(
+        `
         UPDATE runs
         SET status = ?, current_stage_index = ?, latest_packet_json = ?, updated_at = ?
         WHERE id = ? AND owner_token = ?
-      `)
+      `,
+      )
       .run(
         values.status,
         values.currentStageIndex,
@@ -422,11 +410,13 @@ export class SqliteRunLedger implements RunLedger {
       throw new Error(`Run ${id} is not awaiting approval.`);
     }
     const result = this.#database
-      .query<void, [string, string]>(`
+      .query<void, [string, string]>(
+        `
         UPDATE runs
         SET implementation_approved = 1, status = 'created', updated_at = ?
         WHERE id = ?
-      `)
+      `,
+      )
       .run(this.#clock(), id);
     if (result.changes !== 1) throw new Error(`Run not found: ${id}`);
   }
@@ -434,11 +424,13 @@ export class SqliteRunLedger implements RunLedger {
   claimRun(id: string, ownerToken: string, leaseExpiresAt: string): boolean {
     const claim = this.#database.transaction(() => {
       const row = this.#database
-        .query<ClaimRow, [string]>(`
+        .query<ClaimRow, [string]>(
+          `
           SELECT owner_token AS ownerToken, lease_expires_at AS leaseExpiresAt
           FROM runs
           WHERE id = ?
-        `)
+        `,
+        )
         .get(id);
       if (row === null) throw new Error(`Run not found: ${id}`);
       const current = ClaimRowSchema.parse(row);
@@ -448,32 +440,30 @@ export class SqliteRunLedger implements RunLedger {
         current.ownerToken !== ownerToken &&
         current.leaseExpiresAt !== null &&
         current.leaseExpiresAt <= now;
-      const available =
-        current.ownerToken === null ||
-        current.ownerToken === ownerToken ||
-        stale;
+      const available = current.ownerToken === null || current.ownerToken === ownerToken || stale;
       if (!available) return false;
       if (stale) {
         this.#database
-          .query<void, [string, string]>(`
+          .query<void, [string, string]>(
+            `
             UPDATE stage_attempts
             SET status = 'interrupted', error = 'Recovered after stale lease.', completed_at = ?
             WHERE run_id = ? AND status = 'running'
-          `)
+          `,
+          )
           .run(now, id);
         this.#database
-          .query<void, [string, string, string]>(`
+          .query<void, [string, string, string]>(
+            `
             INSERT INTO run_events(run_id, event_type, payload_json, created_at)
             VALUES (?, 'run.recovered', ?, ?)
-          `)
-          .run(
-            id,
-            JSON.stringify({ previousOwner: current.ownerToken, reason: "stale_lease" }),
-            now,
-          );
+          `,
+          )
+          .run(id, JSON.stringify({ previousOwner: current.ownerToken, reason: "stale_lease" }), now);
       }
       this.#database
-        .query<void, [string, string, string, number, string]>(`
+        .query<void, [string, string, string, number, string]>(
+          `
           UPDATE runs
           SET
             owner_token = ?,
@@ -481,7 +471,8 @@ export class SqliteRunLedger implements RunLedger {
             updated_at = ?,
             status = CASE WHEN ? = 1 AND status = 'running' THEN 'created' ELSE status END
           WHERE id = ?
-        `)
+        `,
+        )
         .run(ownerToken, leaseExpiresAt, now, stale ? 1 : 0, id);
       return true;
     });
@@ -490,21 +481,25 @@ export class SqliteRunLedger implements RunLedger {
 
   releaseRun(id: string, ownerToken: string): void {
     this.#database
-      .query<void, [string, string, string]>(`
+      .query<void, [string, string, string]>(
+        `
         UPDATE runs
         SET owner_token = NULL, lease_expires_at = NULL, updated_at = ?
         WHERE id = ? AND owner_token = ?
-      `)
+      `,
+      )
       .run(this.#clock(), id, ownerToken);
   }
 
   renewClaim(id: string, ownerToken: string, leaseExpiresAt: string): boolean {
     const result = this.#database
-      .query<void, [string, string, string, string]>(`
+      .query<void, [string, string, string, string]>(
+        `
         UPDATE runs
         SET lease_expires_at = ?, updated_at = ?
         WHERE id = ? AND owner_token = ?
-      `)
+      `,
+      )
       .run(leaseExpiresAt, this.#clock(), id, ownerToken);
     return result.changes === 1;
   }
@@ -516,22 +511,9 @@ export class SqliteRunLedger implements RunLedger {
     this.#database
       .query<
         void,
-        [
-          string,
-          string,
-          string,
-          number,
-          string,
-          string,
-          string,
-          string | null,
-          string,
-          string,
-          string,
-          string,
-          string,
-        ]
-      >(`
+        [string, string, string, number, string, string, string, string | null, string, string, string, string, string]
+      >(
+        `
         INSERT INTO stage_attempts(
           id, run_id, owner_token, ordinal, kind, status,
           model_role, effort, skill, access, input_text, started_at
@@ -539,7 +521,8 @@ export class SqliteRunLedger implements RunLedger {
         SELECT ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?, ?, ?
         FROM runs
         WHERE id = ? AND owner_token = ?
-      `)
+      `,
+      )
       .run(
         id,
         value.runId,
@@ -555,9 +538,13 @@ export class SqliteRunLedger implements RunLedger {
         value.runId,
         value.ownerToken,
       );
-    const inserted = this.#database.query<{ present: number }, [string]>(`
+    const inserted = this.#database
+      .query<{ present: number }, [string]>(
+        `
       SELECT COUNT(*) AS present FROM stage_attempts WHERE id = ?
-    `).get(id);
+    `,
+      )
+      .get(id);
     if (inserted?.present !== 1) throw new Error(`Run ownership lost: ${value.runId}`);
     return id;
   }
@@ -565,7 +552,8 @@ export class SqliteRunLedger implements RunLedger {
   completeStage(id: string, ownerToken: string, output: ContextPacket): boolean {
     const value = ContextPacketSchema.parse(output);
     const result = this.#database
-      .query<void, [string, string, string, string, string]>(`
+      .query<void, [string, string, string, string, string]>(
+        `
         UPDATE stage_attempts
         SET status = 'completed', output_json = ?, completed_at = ?
         WHERE id = ? AND owner_token = ? AND status = 'running'
@@ -573,19 +561,17 @@ export class SqliteRunLedger implements RunLedger {
             SELECT 1 FROM runs
             WHERE runs.id = stage_attempts.run_id AND runs.owner_token = ?
           )
-      `)
+      `,
+      )
       .run(JSON.stringify(value), this.#clock(), id, ownerToken, ownerToken);
     return result.changes === 1;
   }
 
-  completeClassificationStage(
-    id: string,
-    ownerToken: string,
-    output: TaskClassification,
-  ): boolean {
+  completeClassificationStage(id: string, ownerToken: string, output: TaskClassification): boolean {
     const value = TaskClassificationSchema.parse(output);
     const result = this.#database
-      .query<void, [string, string, string, string, string]>(`
+      .query<void, [string, string, string, string, string]>(
+        `
         UPDATE stage_attempts
         SET status = 'completed', output_json = ?, completed_at = ?
         WHERE id = ? AND owner_token = ? AND kind = 'classify' AND status = 'running'
@@ -593,14 +579,16 @@ export class SqliteRunLedger implements RunLedger {
             SELECT 1 FROM runs
             WHERE runs.id = stage_attempts.run_id AND runs.owner_token = ?
           )
-      `)
+      `,
+      )
       .run(JSON.stringify(value), this.#clock(), id, ownerToken, ownerToken);
     return result.changes === 1;
   }
 
   failStage(id: string, ownerToken: string, error: string): boolean {
     const result = this.#database
-      .query<void, [string, string, string, string, string]>(`
+      .query<void, [string, string, string, string, string]>(
+        `
         UPDATE stage_attempts
         SET status = 'failed', error = ?, completed_at = ?
         WHERE id = ? AND owner_token = ? AND status = 'running'
@@ -608,14 +596,16 @@ export class SqliteRunLedger implements RunLedger {
             SELECT 1 FROM runs
             WHERE runs.id = stage_attempts.run_id AND runs.owner_token = ?
           )
-      `)
+      `,
+      )
       .run(error, this.#clock(), id, ownerToken, ownerToken);
     return result.changes === 1;
   }
 
   listStageAttempts(runId: string): StageAttempt[] {
     return this.#database
-      .query<StageAttemptRow, [string]>(`
+      .query<StageAttemptRow, [string]>(
+        `
         SELECT
           id,
           run_id AS runId,
@@ -635,7 +625,8 @@ export class SqliteRunLedger implements RunLedger {
         FROM stage_attempts
         WHERE run_id = ?
         ORDER BY ordinal ASC
-      `)
+      `,
+      )
       .all(runId)
       .map((row) => {
         const value = StageAttemptRowSchema.parse(row);
@@ -672,16 +663,19 @@ export class SqliteRunLedger implements RunLedger {
   appendEvent(input: AppendRunEvent): void {
     const value = AppendRunEventSchema.parse(input);
     this.#database
-      .query<void, [string, string, string, string]>(`
+      .query<void, [string, string, string, string]>(
+        `
         INSERT INTO run_events(run_id, event_type, payload_json, created_at)
         VALUES (?, ?, ?, ?)
-      `)
+      `,
+      )
       .run(value.runId, value.type, value.payload, this.#clock());
   }
 
   listEvents(runId: string): RunEvent[] {
     return this.#database
-      .query<RunEventRow, [string]>(`
+      .query<RunEventRow, [string]>(
+        `
         SELECT
           id,
           run_id AS runId,
@@ -691,7 +685,8 @@ export class SqliteRunLedger implements RunLedger {
         FROM run_events
         WHERE run_id = ?
         ORDER BY id ASC
-      `)
+      `,
+      )
       .all(runId)
       .map((row) => RunEventSchema.parse(RunEventRowSchema.parse(row)));
   }

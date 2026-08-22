@@ -8,9 +8,7 @@ import { SqliteRunLedger } from "../../src/infrastructure/sqlite/sqlite-run-ledg
 const createdDirectories: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(
-    createdDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
-  );
+  await Promise.all(createdDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
 describe("SQLite run ledger", () => {
@@ -84,9 +82,7 @@ describe("SQLite run ledger", () => {
 
     expect(ledger.getRun("legacy-run")?.status).toBe("created");
     expect(ledger.listStageAttempts("legacy-run")[0]?.status).toBe("interrupted");
-    expect(
-      ledger.claimRun("legacy-run", "owner-new", "2026-08-20T10:05:00.000Z"),
-    ).toBe(true);
+    expect(ledger.claimRun("legacy-run", "owner-new", "2026-08-20T10:05:00.000Z")).toBe(true);
     expect(
       ledger.beginStage({
         runId: "legacy-run",

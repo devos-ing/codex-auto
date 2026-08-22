@@ -70,10 +70,7 @@ export function parseJsonlEvents(jsonl: string): CodexJsonEvent[] {
     .map((line) => CodexJsonEventSchema.parse(JSON.parse(line)));
 }
 
-export function emitJsonlEvents(
-  jsonl: string,
-  emitEvent: (event: CodexJsonEvent) => void,
-): void {
+export function emitJsonlEvents(jsonl: string, emitEvent: (event: CodexJsonEvent) => void): void {
   for (const event of parseJsonlEvents(jsonl)) emitEvent(event);
 }
 

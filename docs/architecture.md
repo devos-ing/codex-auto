@@ -29,7 +29,7 @@ The CLI composition root wires Git worktrees, both SQLite ledgers, Auto and dire
 
 ## Data flow
 
-Task → classification packet → deterministic route → fresh stage processes → validated packets → SQLite ledger → status/explain output.
+Task → classification packet → deterministic route → fresh stage processes → validated packets → SQLite ledger → status/explain output. A review packet with P0/P1/P2 findings moves the durable cursor back to implementation; a clean or P3-only packet advances to completion.
 
 Implementation receives workspace-write access. Classification, discovery, planning, escalation advice, and review are read-only. Sol xhigh is not present in the automatic policy.
 
@@ -42,3 +42,4 @@ Implementation receives workspace-write access. Classification, discovery, plann
 - Active owners renew a lease. Reclaiming an expired lease marks unfinished attempts interrupted and records a recovery event before resuming. Owner-token fencing prevents stale workers from writing late stage or run results, and a lost heartbeat aborts the active Codex process.
 - Codex JSONL activity is forwarded through an injected event sink into the run ledger before process failures are raised. Active Auto benchmarks receive the same validated event through the app relay only after that durable write.
 - Runtime data is never written into the target repository unless the override points there.
+- SQLite retains the complete attempt history. To keep repeated review cycles from growing model input without bound, the orchestrator passes only the latest completed Context Packet for each stage kind.

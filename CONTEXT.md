@@ -18,6 +18,14 @@ One fresh Codex execution with a single responsibility, explicit access level, s
 
 The validated, compact output passed between stages instead of replaying full transcripts.
 
+### Review finding
+
+A structured review issue with a P0-P3 priority, concrete evidence, and required change. P0/P1/P2 block completion; P3 is advisory.
+
+### Revision cycle
+
+The durable review-to-implementation transition created by a blocking review finding. Attempt history stays in SQLite while only the latest packet for each stage kind enters the next stage context.
+
 ### Run ledger
 
 The durable SQLite record of a task, its classification, selected stages, events, outputs, and current state.

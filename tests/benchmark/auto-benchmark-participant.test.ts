@@ -10,21 +10,65 @@ import { SqliteBenchmarkLedger } from "../../src/infrastructure/sqlite/sqlite-be
 import { SqliteRunLedger } from "../../src/infrastructure/sqlite/sqlite-run-ledger.ts";
 
 const directories: string[] = [];
-afterEach(async () => { await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true }))); });
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
+});
 
 describe("AutoBenchmarkParticipant", () => {
   test("runs every selected Auto stage with candidate-worktree approval", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-participant-")); directories.push(directory);
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-participant-"));
+    directories.push(directory);
     const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"));
     const events = new RunEventRelay();
     const recordUsage = (runId: string) => {
-      const event = { type: "codex.turn.completed", payload: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1, reasoning_output_tokens: 0 } }) };
+      const event = {
+        type: "codex.turn.completed",
+        payload: JSON.stringify({
+          type: "turn.completed",
+          usage: { input_tokens: 1, cached_input_tokens: 0, output_tokens: 1, reasoning_output_tokens: 0 },
+        }),
+      };
       ledger.appendEvent({ runId, ...event });
       events.publish(runId, event);
     };
-    const executor: StageExecutor = { classify: async (request) => { recordUsage(request.runId); return { taskType: "feature", scope: "local", ambiguity: 1, architectureRisk: 1, needsRepoResearch: false, securitySensitive: false, concurrencySensitive: false, irreversibleChange: false }; }, execute: async (request) => { recordUsage(request.runId); return { outcome: "completed", summary: request.stage.kind, decisions: [], evidence: [], openQuestions: [], artifacts: [], escalation: null }; } };
+    const executor: StageExecutor = {
+      classify: async (request) => {
+        recordUsage(request.runId);
+        return {
+          taskType: "feature",
+          scope: "local",
+          ambiguity: 1,
+          architectureRisk: 1,
+          needsRepoResearch: false,
+          securitySensitive: false,
+          concurrencySensitive: false,
+          irreversibleChange: false,
+        };
+      },
+      execute: async (request) => {
+        recordUsage(request.runId);
+        return {
+          outcome: "completed",
+          summary: request.stage.kind,
+          decisions: [],
+          evidence: [],
+          openQuestions: [],
+          artifacts: [],
+          escalation: null,
+        };
+      },
+    };
     const participant = new AutoBenchmarkParticipant(ledger, new Orchestrator(ledger, executor), events);
-    const result = await participant.run({ task: "task", worktreePath: "/candidate", baseCommit: "abc", trialId: "auto-0", baseline: { model: "baseline", effort: "high" } }, () => {});
+    const result = await participant.run(
+      {
+        task: "task",
+        worktreePath: "/candidate",
+        baseCommit: "abc",
+        trialId: "auto-0",
+        baseline: { model: "baseline", effort: "high" },
+      },
+      () => {},
+    );
     expect(ledger.getRun(result.autoRunId!)?.repoPath).toBe("/candidate");
     expect(ledger.getRun(result.autoRunId!)?.autoApprove).toBe(true);
     expect(result.invocationCount).toBe(4);
@@ -34,7 +78,8 @@ describe("AutoBenchmarkParticipant", () => {
   });
 
   test("propagates benchmark cancellation to the active Auto stage", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-participant-abort-")); directories.push(directory);
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-participant-abort-"));
+    directories.push(directory);
     const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"));
     const events = new RunEventRelay();
     const relayedTypes: string[] = [];
@@ -42,7 +87,13 @@ describe("AutoBenchmarkParticipant", () => {
     const executor: StageExecutor = {
       classify: async (request, signal) => {
         receivedSignal = signal;
-        const event = { type: "codex.turn.completed", payload: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 2, cached_input_tokens: 1, output_tokens: 1, reasoning_output_tokens: 0 } }) };
+        const event = {
+          type: "codex.turn.completed",
+          payload: JSON.stringify({
+            type: "turn.completed",
+            usage: { input_tokens: 2, cached_input_tokens: 1, output_tokens: 1, reasoning_output_tokens: 0 },
+          }),
+        };
         ledger.appendEvent({ runId: request.runId, ...event });
         events.publish(request.runId, event);
         await new Promise<void>((_resolve, reject) => {
@@ -50,11 +101,29 @@ describe("AutoBenchmarkParticipant", () => {
         });
         throw new Error("Unreachable classifier completion.");
       },
-      execute: async (request) => ({ outcome: "completed", summary: request.stage.kind, decisions: [], evidence: [], openQuestions: [], artifacts: [], escalation: null }),
+      execute: async (request) => ({
+        outcome: "completed",
+        summary: request.stage.kind,
+        decisions: [],
+        evidence: [],
+        openQuestions: [],
+        artifacts: [],
+        escalation: null,
+      }),
     };
     const participant = new AutoBenchmarkParticipant(ledger, new Orchestrator(ledger, executor), events);
     const controller = new AbortController();
-    const pending = participant.run({ task: "task", worktreePath: "/candidate", baseCommit: "abc", trialId: "auto-0", baseline: { model: "baseline", effort: "high" } }, (event) => relayedTypes.push(event.type), controller.signal);
+    const pending = participant.run(
+      {
+        task: "task",
+        worktreePath: "/candidate",
+        baseCommit: "abc",
+        trialId: "auto-0",
+        baseline: { model: "baseline", effort: "high" },
+      },
+      (event) => relayedTypes.push(event.type),
+      controller.signal,
+    );
     await Promise.resolve();
     controller.abort();
 
@@ -65,33 +134,90 @@ describe("AutoBenchmarkParticipant", () => {
   });
 
   test("streams partial Auto events into durable stale-trial recovery", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-participant-recovery-")); directories.push(directory);
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-participant-recovery-"));
+    directories.push(directory);
     const path = join(directory, "runs.sqlite");
     const runLedger = new SqliteRunLedger(path);
     let now = "2026-08-21T00:00:00.000Z";
     const benchmarkLedger = new SqliteBenchmarkLedger(path, { clock: () => now, aggregateInterruptedMetrics });
-    const benchmark = benchmarkLedger.createBenchmark({ task: "task", repoPath: "/repo", baseCommit: "abc", mode: "trial", repetitionCount: 1, orderSeed: 0, controllerVersion: "0.1", controllerCommit: "commit", codexVersion: "codex", baseline: { model: "baseline", effort: "high" }, acceptanceCommands: ["check"], keepWorktrees: false }, [{ variant: "auto", repetition: 0, orderIndex: 0 }]);
+    const benchmark = benchmarkLedger.createBenchmark(
+      {
+        task: "task",
+        repoPath: "/repo",
+        baseCommit: "abc",
+        mode: "trial",
+        repetitionCount: 1,
+        orderSeed: 0,
+        controllerVersion: "0.1",
+        controllerCommit: "commit",
+        codexVersion: "codex",
+        baseline: { model: "baseline", effort: "high" },
+        acceptanceCommands: ["check"],
+        keepWorktrees: false,
+      },
+      [{ variant: "auto", repetition: 0, orderIndex: 0 }],
+    );
     benchmarkLedger.approveBenchmark(benchmark.id);
     expect(benchmarkLedger.claimBenchmark(benchmark.id, "owner-a", "2026-08-21T00:00:01.000Z")).toBe(true);
     const trial = benchmarkLedger.listTrials(benchmark.id)[0]!;
     expect(benchmarkLedger.startTrial(trial.id, "owner-a", "attempt-a", now)).toBe(true);
     now = "2026-08-21T00:00:00.500Z";
     const runningAttempt = benchmarkLedger.listTrials(benchmark.id)[0]!.attempts[0]!;
-    expect(benchmarkLedger.updateAttempt({ trialId: trial.id, ownerToken: "owner-a", attempt: { ...runningAttempt, participantStartedAt: now } })).toBe(true);
+    expect(
+      benchmarkLedger.updateAttempt({
+        trialId: trial.id,
+        ownerToken: "owner-a",
+        attempt: { ...runningAttempt, participantStartedAt: now },
+      }),
+    ).toBe(true);
     const events = new RunEventRelay();
     const executor: StageExecutor = {
       classify: async (request, signal) => {
-        const event = { type: "codex.turn.completed", payload: JSON.stringify({ type: "turn.completed", usage: { input_tokens: 3, cached_input_tokens: 1, output_tokens: 1, reasoning_output_tokens: 0 } }) };
+        const event = {
+          type: "codex.turn.completed",
+          payload: JSON.stringify({
+            type: "turn.completed",
+            usage: { input_tokens: 3, cached_input_tokens: 1, output_tokens: 1, reasoning_output_tokens: 0 },
+          }),
+        };
         runLedger.appendEvent({ runId: request.runId, ...event });
         events.publish(request.runId, event);
-        await new Promise<void>((_resolve, reject) => signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+        await new Promise<void>((_resolve, reject) =>
+          signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
+        );
         throw new Error("unreachable");
       },
-      execute: async (request) => ({ outcome: "completed", summary: request.stage.kind, decisions: [], evidence: [], openQuestions: [], artifacts: [], escalation: null }),
+      execute: async (request) => ({
+        outcome: "completed",
+        summary: request.stage.kind,
+        decisions: [],
+        evidence: [],
+        openQuestions: [],
+        artifacts: [],
+        escalation: null,
+      }),
     };
     const participant = new AutoBenchmarkParticipant(runLedger, new Orchestrator(runLedger, executor), events);
     const controller = new AbortController();
-    const pending = participant.run({ task: "task", worktreePath: "/candidate", baseCommit: "abc", trialId: trial.id, baseline: { model: "baseline", effort: "high" } }, (event) => { benchmarkLedger.appendTrialEvent({ benchmarkId: benchmark.id, trialId: trial.id, ownerToken: "owner-a", type: event.type, payload: event.payload }); }, controller.signal);
+    const pending = participant.run(
+      {
+        task: "task",
+        worktreePath: "/candidate",
+        baseCommit: "abc",
+        trialId: trial.id,
+        baseline: { model: "baseline", effort: "high" },
+      },
+      (event) => {
+        benchmarkLedger.appendTrialEvent({
+          benchmarkId: benchmark.id,
+          trialId: trial.id,
+          ownerToken: "owner-a",
+          type: event.type,
+          payload: event.payload,
+        });
+      },
+      controller.signal,
+    );
     await Promise.resolve();
     controller.abort();
     await expect(pending).rejects.toThrow();

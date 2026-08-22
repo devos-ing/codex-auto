@@ -38,17 +38,22 @@ describe("Codex process protocol", () => {
 
   test("omits structured output flags for a normal direct run", () => {
     const args = buildCodexArgs({
-      model: "gpt-5.6-terra", effort: "high", sandbox: "workspace-write",
-      cwd: "/workspace/product", outputSchemaPath: null, outputPath: "/tmp/output.txt",
+      model: "gpt-5.6-terra",
+      effort: "high",
+      sandbox: "workspace-write",
+      cwd: "/workspace/product",
+      outputSchemaPath: null,
+      outputPath: "/tmp/output.txt",
     });
     expect(args).not.toContain("--output-schema");
     expect(args).toContain("--output-last-message");
   });
 
   test("validates each JSONL event with Zod", () => {
-    expect(
-      parseJsonlEvents('{"type":"thread.started","thread_id":"abc"}\n{"type":"turn.completed"}\n'),
-    ).toEqual([{ type: "thread.started", thread_id: "abc" }, { type: "turn.completed" }]);
+    expect(parseJsonlEvents('{"type":"thread.started","thread_id":"abc"}\n{"type":"turn.completed"}\n')).toEqual([
+      { type: "thread.started", thread_id: "abc" },
+      { type: "turn.completed" },
+    ]);
     expect(() => parseJsonlEvents('{"message":"missing type"}\n')).toThrow();
   });
 
@@ -56,11 +61,8 @@ describe("Codex process protocol", () => {
     const emitted: string[] = [];
 
     expect(() =>
-      emitEventsAndAssertSuccess(
-        1,
-        '{"type":"thread.started"}\n{"type":"turn.failed"}\n',
-        "process failed",
-        (event) => emitted.push(event.type),
+      emitEventsAndAssertSuccess(1, '{"type":"thread.started"}\n{"type":"turn.failed"}\n', "process failed", (event) =>
+        emitted.push(event.type),
       ),
     ).toThrow("Codex exited with 1");
 

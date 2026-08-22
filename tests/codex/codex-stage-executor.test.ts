@@ -1,17 +1,28 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import { ContextPacketSchema } from "../../src/features/runs/run.ts";
+import { ContextPacketSchema, ReviewContextPacketSchema } from "../../src/features/runs/run.ts";
 import type { CodexProcessRequest } from "../../src/infrastructure/codex/codex-process.ts";
-import {
-  CodexStageExecutor,
-  type CodexProcessRunner,
-} from "../../src/infrastructure/codex/codex-stage-executor.ts";
+import { CodexStageExecutor, type CodexProcessRunner } from "../../src/infrastructure/codex/codex-stage-executor.ts";
 
 describe("Codex stage executor", () => {
   test("publishes a root-object schema for structured stage output", () => {
     const schema = z.toJSONSchema(ContextPacketSchema);
 
     expect(schema).toMatchObject({ type: "object" });
+  });
+
+  test("keeps stored context packets without review findings compatible", () => {
+    expect(
+      ContextPacketSchema.parse({
+        outcome: "completed",
+        summary: "Legacy packet.",
+        decisions: [],
+        evidence: [],
+        openQuestions: [],
+        artifacts: [],
+        escalation: null,
+      }),
+    ).toMatchObject({ summary: "Legacy packet." });
   });
 
   test("runs classification with Luna medium in a fresh read-only process", async () => {
@@ -108,5 +119,134 @@ describe("Codex stage executor", () => {
     });
     expect(requests[0]?.prompt).toContain("$tdd");
     expect(requests[0]?.prompt).toContain("Do not silently redesign");
+  });
+
+  test("requires structured findings from review stages", async () => {
+    const requests: CodexProcessRequest[] = [];
+    const runner: CodexProcessRunner = {
+      run: async (request) => {
+        requests.push(request);
+        return {
+          finalOutput: JSON.stringify({
+            outcome: "completed",
+            summary: "Review found one blocking issue.",
+            decisions: [],
+            evidence: ["src/invitations.ts:12"],
+            openQuestions: [],
+            artifacts: [],
+            escalation: null,
+            reviewFindings: [
+              {
+                priority: "P1",
+                summary: "Authorization is missing.",
+                evidence: ["src/invitations.ts:12"],
+                requiredChange: "Check team membership before creating an invitation.",
+              },
+            ],
+          }),
+        };
+      },
+    };
+    const executor = new CodexStageExecutor(runner);
+
+    const packet = await executor.execute({
+      runId: "run-review",
+      task: "review team invitations",
+      repoPath: "/workspace/product",
+      stage: {
+        kind: "review",
+        skill: "code-review",
+        modelRole: "terra",
+        effort: "high",
+        access: "read-only",
+      },
+      classification: {
+        taskType: "feature",
+        scope: "local",
+        ambiguity: 1,
+        architectureRisk: 1,
+        needsRepoResearch: false,
+        securitySensitive: false,
+        concurrencySensitive: false,
+        irreversibleChange: false,
+      },
+      priorPackets: [],
+    });
+
+    expect(packet.reviewFindings).toHaveLength(1);
+    expect(requests[0]?.prompt).toContain("P0, P1, P2, or P3");
+    expect(requests[0]?.prompt).toContain("P0, P1, and P2 require another implementation pass");
+    expect(z.toJSONSchema(ReviewContextPacketSchema)).toMatchObject({
+      required: expect.arrayContaining(["reviewFindings"]),
+    });
+    expect(JSON.parse(requests[0]?.outputSchemaJson ?? "{}")).toMatchObject({
+      required: expect.arrayContaining(["reviewFindings"]),
+    });
+  });
+
+  test("tells a revision implementation to resolve the latest blocking findings", async () => {
+    const requests: CodexProcessRequest[] = [];
+    const runner: CodexProcessRunner = {
+      run: async (request) => {
+        requests.push(request);
+        return {
+          finalOutput: JSON.stringify({
+            outcome: "completed",
+            summary: "Revision finished.",
+            decisions: [],
+            evidence: ["Tests passed."],
+            openQuestions: [],
+            artifacts: ["src/invitations.ts"],
+            escalation: null,
+          }),
+        };
+      },
+    };
+    const executor = new CodexStageExecutor(runner);
+
+    await executor.execute({
+      runId: "run-revision",
+      task: "add team invitations",
+      repoPath: "/workspace/product",
+      stage: {
+        kind: "implement",
+        skill: "tdd",
+        modelRole: "terra",
+        effort: "high",
+        access: "workspace-write",
+      },
+      classification: {
+        taskType: "feature",
+        scope: "local",
+        ambiguity: 1,
+        architectureRisk: 1,
+        needsRepoResearch: false,
+        securitySensitive: false,
+        concurrencySensitive: false,
+        irreversibleChange: false,
+      },
+      priorPackets: [
+        {
+          outcome: "completed",
+          summary: "Review found one blocking issue.",
+          decisions: [],
+          evidence: ["src/invitations.ts:12"],
+          openQuestions: [],
+          artifacts: [],
+          escalation: null,
+          reviewFindings: [
+            {
+              priority: "P2",
+              summary: "Duplicate invitations are possible.",
+              evidence: ["src/invitations.ts:12"],
+              requiredChange: "Reject duplicate pending invitations.",
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(requests[0]?.prompt).toContain("This is a revision implementation pass");
+    expect(requests[0]?.prompt).toContain("Reject duplicate pending invitations.");
   });
 });

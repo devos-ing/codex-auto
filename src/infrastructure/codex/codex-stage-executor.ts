@@ -6,11 +6,8 @@ import {
   type StageExecutionRequest,
   type StageExecutor,
 } from "../../features/orchestration/orchestrator.ts";
-import { ContextPacketSchema, type ContextPacket } from "../../features/runs/run.ts";
-import {
-  TaskClassificationSchema,
-  type TaskClassification,
-} from "../../features/routing/classification.ts";
+import { ContextPacketSchema, ReviewContextPacketSchema, type ContextPacket } from "../../features/runs/run.ts";
+import { TaskClassificationSchema, type TaskClassification } from "../../features/routing/classification.ts";
 import { classifierStage } from "../../features/routing/route-policy.ts";
 import {
   CodexProcessRequestSchema,
@@ -91,9 +88,27 @@ export class CodexStageExecutor implements StageExecutor {
       value.stage.skill === null
         ? "No methodology skill is selected for this stage."
         : `Use the $${value.stage.skill} skill for this stage. Auto owns routing; the skill owns methodology.`;
+    const stageInstructions: string[] = [];
+    if (value.stage.kind === "review") {
+      stageInstructions.push(
+        "Report every review finding in reviewFindings with priority P0, P1, P2, or P3, a concise summary, concrete evidence, and the required change. Return an empty reviewFindings array when the review is clean.",
+        "P0, P1, and P2 require another implementation pass. P3 is advisory and does not block completion.",
+      );
+    }
+    if (value.stage.kind === "implement") {
+      const blockingFindings = value.priorPackets.flatMap((packet) =>
+        (packet.reviewFindings ?? []).filter((finding) => finding.priority !== "P3"),
+      );
+      if (blockingFindings.length > 0) {
+        stageInstructions.push(
+          `This is a revision implementation pass. Resolve every blocking review finding and provide verification evidence: ${JSON.stringify(blockingFindings)}`,
+        );
+      }
+    }
     const prompt = [
       `You are executing the ${value.stage.kind} stage for Codex Auto run ${value.runId}.`,
       skillInstruction,
+      ...stageInstructions,
       `Task: ${value.task}`,
       `Classification: ${JSON.stringify(value.classification)}`,
       `Prior Context Packets: ${JSON.stringify(value.priorPackets)}`,
@@ -106,15 +121,14 @@ export class CodexStageExecutor implements StageExecutor {
       sandbox: value.stage.access,
       cwd: value.repoPath,
       prompt,
-      outputSchemaJson: JSON.stringify(z.toJSONSchema(ContextPacketSchema)),
+      outputSchemaJson: JSON.stringify(
+        z.toJSONSchema(value.stage.kind === "review" ? ReviewContextPacketSchema : ContextPacketSchema),
+      ),
     });
     const result = CodexProcessResultSchema.parse(
-      await this.#runner.run(
-        processRequest,
-        (event) => this.#eventSink(value.runId, event),
-        signal,
-      ),
+      await this.#runner.run(processRequest, (event) => this.#eventSink(value.runId, event), signal),
     );
-    return ContextPacketSchema.parse(JSON.parse(result.finalOutput));
+    const output = JSON.parse(result.finalOutput);
+    return value.stage.kind === "review" ? ReviewContextPacketSchema.parse(output) : ContextPacketSchema.parse(output);
   }
 }

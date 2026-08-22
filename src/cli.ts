@@ -28,26 +28,30 @@ const terminal: Terminal = {
 
 async function main(): Promise<number> {
   const applicationHome = resolve(process.env.CODEX_AUTO_HOME ?? join(homedir(), ".codex-auto"));
-  const skillsRoot = resolve(
-    process.env.CODEX_AUTO_SKILLS_ROOT ?? join(homedir(), ".agents", "skills"),
-  );
+  const skillsRoot = resolve(process.env.CODEX_AUTO_SKILLS_ROOT ?? join(homedir(), ".agents", "skills"));
   const ledger = new SqliteRunLedger(join(applicationHome, "runs.sqlite"));
-  const benchmarkLedger = new SqliteBenchmarkLedger(join(applicationHome, "runs.sqlite"), { aggregateInterruptedMetrics });
+  const benchmarkLedger = new SqliteBenchmarkLedger(join(applicationHome, "runs.sqlite"), {
+    aggregateInterruptedMetrics,
+  });
   const processRunner = new BunCodexProcessRunner(join(applicationHome, "tmp"));
   const runEvents = new RunEventRelay();
-  const executor = new CodexStageExecutor(processRunner, {
-    luna: process.env.CODEX_AUTO_MODEL_LUNA ?? "gpt-5.6-luna",
-    terra: process.env.CODEX_AUTO_MODEL_TERRA ?? "gpt-5.6-terra",
-    sol: process.env.CODEX_AUTO_MODEL_SOL ?? "gpt-5.6-sol",
-  }, (runId, event) => {
-    const benchmarkEvent = { type: `codex.${event.type}`, payload: JSON.stringify(event) };
-    ledger.appendEvent({
-      runId,
-      type: benchmarkEvent.type,
-      payload: benchmarkEvent.payload,
-    });
-    runEvents.publish(runId, benchmarkEvent);
-  });
+  const executor = new CodexStageExecutor(
+    processRunner,
+    {
+      luna: process.env.CODEX_AUTO_MODEL_LUNA ?? "gpt-5.6-luna",
+      terra: process.env.CODEX_AUTO_MODEL_TERRA ?? "gpt-5.6-terra",
+      sol: process.env.CODEX_AUTO_MODEL_SOL ?? "gpt-5.6-sol",
+    },
+    (runId, event) => {
+      const benchmarkEvent = { type: `codex.${event.type}`, payload: JSON.stringify(event) };
+      ledger.appendEvent({
+        runId,
+        type: benchmarkEvent.type,
+        payload: benchmarkEvent.payload,
+      });
+      runEvents.publish(runId, benchmarkEvent);
+    },
+  );
   const orchestrator = new Orchestrator(ledger, executor);
   const coordinator = new BenchmarkCoordinator({
     ledger: benchmarkLedger,
@@ -55,7 +59,10 @@ async function main(): Promise<number> {
     autoParticipant: new AutoBenchmarkParticipant(ledger, orchestrator, runEvents),
     normalParticipant: new DirectBenchmarkParticipant(processRunner),
     verifier: new SystemVerifier(),
-    evaluator: new CodexBenchmarkEvaluator(processRunner, { model: process.env.CODEX_AUTO_MODEL_TERRA ?? "gpt-5.6-terra", effort: "high" }),
+    evaluator: new CodexBenchmarkEvaluator(processRunner, {
+      model: process.env.CODEX_AUTO_MODEL_TERRA ?? "gpt-5.6-terra",
+      effort: "high",
+    }),
     environment: new SystemBenchmarkEnvironment({ controllerRoot: resolve(import.meta.dir, "..") }),
   });
   const repoPath = process.cwd();
@@ -65,7 +72,13 @@ async function main(): Promise<number> {
       ledger,
       orchestrator,
       terminal,
-      doctor: () => runDoctor({ repoPath, skillsRoot, benchmarkWorktreeRoot: join(applicationHome, "benchmarks", "worktrees"), probe: systemDoctorProbe }),
+      doctor: () =>
+        runDoctor({
+          repoPath,
+          skillsRoot,
+          benchmarkWorktreeRoot: join(applicationHome, "benchmarks", "worktrees"),
+          probe: systemDoctorProbe,
+        }),
       benchmark: (argv) => runBenchmarkCli(argv, { coordinator, ledger: benchmarkLedger, terminal }),
     });
   } finally {

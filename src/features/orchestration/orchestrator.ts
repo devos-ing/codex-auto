@@ -7,6 +7,7 @@ import {
   classifierStage,
   escalationStage,
   planRoute,
+  type StageKind,
   type StagePlan,
 } from "../routing/route-policy.ts";
 
@@ -32,6 +33,17 @@ export type StageExecutor = {
   classify(request: ClassificationRequest, signal?: AbortSignal): Promise<TaskClassification>;
   execute(request: StageExecutionRequest, signal?: AbortSignal): Promise<ContextPacket>;
 };
+
+function requiresRevision(packet: ContextPacket): boolean {
+  return packet.reviewFindings?.some((finding) => finding.priority !== "P3") ?? false;
+}
+
+function precedingImplementationIndex(stages: readonly StagePlan[], reviewIndex: number): number {
+  for (let index = reviewIndex - 1; index >= 0; index -= 1) {
+    if (stages[index]?.kind === "implement") return index;
+  }
+  throw new Error(`Review stage ${reviewIndex} has no preceding implementation stage.`);
+}
 
 type OrchestratorOptions = {
   clock?: () => string;
@@ -59,11 +71,7 @@ export class Orchestrator {
 
   async process(runId: string, signal?: AbortSignal): Promise<Run> {
     const initial = this.#requireRun(runId);
-    if (
-      initial.status === "completed" ||
-      initial.status === "dry_run" ||
-      initial.status === "awaiting_approval"
-    ) {
+    if (initial.status === "completed" || initial.status === "dry_run" || initial.status === "awaiting_approval") {
       return initial;
     }
     const ownerToken = this.#createOwnerToken();
@@ -89,12 +97,7 @@ export class Orchestrator {
       if (run.classification === null || run.route === null) {
         const classification = await this.#classify(run, ownerToken, controller.signal);
         if (
-          !this.#ledger.saveOwnedClassificationAndRoute(
-            runId,
-            ownerToken,
-            classification,
-            planRoute(classification),
-          )
+          !this.#ledger.saveOwnedClassificationAndRoute(runId, ownerToken, classification, planRoute(classification))
         ) {
           throw new Error(`Run ownership lost: ${runId}`);
         }
@@ -110,32 +113,20 @@ export class Orchestrator {
         const current = StagePlanSchema.parse(route.stages[stageIndex]);
         run = this.#requireRun(runId);
         if (current.kind === "implement" && !run.implementationApproved) {
-          this.#updateOwnedProgress(
-            runId,
-            ownerToken,
-            "awaiting_approval",
-            stageIndex,
-            run.latestPacket,
-          );
+          this.#updateOwnedProgress(runId, ownerToken, "awaiting_approval", stageIndex, run.latestPacket);
           return this.#requireRun(runId);
         }
 
-        const result = await this.#executeStage(
-          run,
-          current,
-          classification,
-          ownerToken,
-          controller.signal,
-        );
+        const result = await this.#executeStage(run, current, classification, ownerToken, controller.signal);
         if (result.outcome === "needs_decision") {
-          this.#updateOwnedProgress(
-            runId,
-            ownerToken,
-            "needs_decision",
-            stageIndex,
-            result.packet,
-          );
+          this.#updateOwnedProgress(runId, ownerToken, "needs_decision", stageIndex, result.packet);
           return this.#requireRun(runId);
+        }
+
+        if (current.kind === "review" && requiresRevision(result.packet)) {
+          stageIndex = precedingImplementationIndex(route.stages, stageIndex);
+          this.#updateOwnedProgress(runId, ownerToken, "running", stageIndex, result.packet);
+          continue;
         }
 
         stageIndex += 1;
@@ -152,11 +143,7 @@ export class Orchestrator {
     }
   }
 
-  async #classify(
-    run: Run,
-    ownerToken: string,
-    signal: AbortSignal,
-  ): Promise<TaskClassification> {
+  async #classify(run: Run, ownerToken: string, signal: AbortSignal): Promise<TaskClassification> {
     const request = ClassificationRequestSchema.parse({
       runId: run.id,
       task: run.task,
@@ -170,22 +157,14 @@ export class Orchestrator {
       input: JSON.stringify(request),
     });
     try {
-      const classification = TaskClassificationSchema.parse(
-        await this.#executor.classify(request, signal),
-      );
+      const classification = TaskClassificationSchema.parse(await this.#executor.classify(request, signal));
       if (!this.#ledger.completeClassificationStage(attemptId, ownerToken, classification)) {
         throw new Error(`Run ownership lost: ${run.id}`);
       }
       return classification;
     } catch {
       if (this.#ledger.failStage(attemptId, ownerToken, "Classification execution failed.")) {
-        this.#ledger.updateOwnedProgress(
-          run.id,
-          ownerToken,
-          "failed",
-          run.currentStageIndex,
-          run.latestPacket,
-        );
+        this.#ledger.updateOwnedProgress(run.id, ownerToken, "failed", run.currentStageIndex, run.latestPacket);
       }
       throw new Error(`Classification failed for run ${run.id}.`);
     }
@@ -197,20 +176,11 @@ export class Orchestrator {
     classification: TaskClassification,
     ownerToken: string,
     signal: AbortSignal,
-  ): Promise<
-    | { outcome: "completed"; packet: ContextPacket }
-    | { outcome: "needs_decision"; packet: ContextPacket }
-  > {
+  ): Promise<{ outcome: "completed"; packet: ContextPacket } | { outcome: "needs_decision"; packet: ContextPacket }> {
     const first = await this.#runAttempt(run, stage, classification, ownerToken, signal);
     if (first.outcome === "completed") return { outcome: "completed", packet: first };
 
-    const resolution = await this.#runAttempt(
-      run,
-      escalationStage(),
-      classification,
-      ownerToken,
-      signal,
-    );
+    const resolution = await this.#runAttempt(run, escalationStage(), classification, ownerToken, signal);
     if (resolution.outcome === "escalate") {
       return { outcome: "needs_decision", packet: resolution };
     }
@@ -228,9 +198,11 @@ export class Orchestrator {
     ownerToken: string,
     signal: AbortSignal,
   ): Promise<ContextPacket> {
-    const priorPackets = this.#ledger
-      .listStageAttempts(run.id)
-      .flatMap((attempt) => (attempt.output === null ? [] : [attempt.output]));
+    const latestPacketByStage = new Map<StageKind, ContextPacket>();
+    for (const attempt of this.#ledger.listStageAttempts(run.id)) {
+      if (attempt.output !== null) latestPacketByStage.set(attempt.kind, attempt.output);
+    }
+    const priorPackets = [...latestPacketByStage.values()];
     const request = StageExecutionRequestSchema.parse({
       runId: run.id,
       task: run.task,
@@ -255,13 +227,7 @@ export class Orchestrator {
       return packet;
     } catch {
       if (this.#ledger.failStage(attemptId, ownerToken, "Stage execution failed.")) {
-        this.#ledger.updateOwnedProgress(
-          run.id,
-          ownerToken,
-          "failed",
-          run.currentStageIndex,
-          run.latestPacket,
-        );
+        this.#ledger.updateOwnedProgress(run.id, ownerToken, "failed", run.currentStageIndex, run.latestPacket);
       }
       throw new Error(`Stage ${stage.kind} failed for run ${run.id}.`);
     }
@@ -284,15 +250,7 @@ export class Orchestrator {
     currentStageIndex: number,
     latestPacket: ContextPacket | null,
   ): void {
-    if (
-      !this.#ledger.updateOwnedProgress(
-        runId,
-        ownerToken,
-        status,
-        currentStageIndex,
-        latestPacket,
-      )
-    ) {
+    if (!this.#ledger.updateOwnedProgress(runId, ownerToken, status, currentStageIndex, latestPacket)) {
       throw new Error(`Run ownership lost: ${runId}`);
     }
   }

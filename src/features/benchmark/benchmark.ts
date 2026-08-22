@@ -107,40 +107,44 @@ export const BenchmarkAttemptSchema = z.object({
   stageMetrics: z.array(StageMetricsSchema).default([]),
 });
 
-export const BenchmarkTrialSchema = z.object({
-  id: z.string().min(1),
-  benchmarkId: z.string().min(1),
-  variant: BenchmarkVariantSchema,
-  repetition: z.number().int().min(0),
-  orderIndex: z.number().int().min(0),
-  status: BenchmarkTrialStatusSchema,
-  autoRunId: z.string().min(1).nullable(),
-  attempts: z.array(BenchmarkAttemptSchema),
-  participantMetrics: ParticipantMetricsSchema.nullable(),
-  verification: VerificationResultSchema.nullable(),
-  quality: QualityEvaluationSchema.nullable(),
-  evaluatorMetrics: ParticipantMetricsSchema.nullable(),
-  diffPatch: z.string(),
-  error: z.string().nullable(),
-  startedAt: z.string().datetime().nullable(),
-  completedAt: z.string().datetime().nullable(),
-}).superRefine((trial, context) => {
-  if ((trial.status === "passed" || trial.status === "failed") &&
-    (trial.participantMetrics === null || trial.verification === null)) {
-    context.addIssue({
-      code: "custom",
-      path: ["verification"],
-      message: "Terminal trials require participant metrics and verification evidence.",
-    });
-  }
-  if (trial.status === "invalid" && (trial.error === null || trial.error.length === 0)) {
-    context.addIssue({
-      code: "custom",
-      path: ["error"],
-      message: "Invalid trials require infrastructure error evidence.",
-    });
-  }
-});
+export const BenchmarkTrialSchema = z
+  .object({
+    id: z.string().min(1),
+    benchmarkId: z.string().min(1),
+    variant: BenchmarkVariantSchema,
+    repetition: z.number().int().min(0),
+    orderIndex: z.number().int().min(0),
+    status: BenchmarkTrialStatusSchema,
+    autoRunId: z.string().min(1).nullable(),
+    attempts: z.array(BenchmarkAttemptSchema),
+    participantMetrics: ParticipantMetricsSchema.nullable(),
+    verification: VerificationResultSchema.nullable(),
+    quality: QualityEvaluationSchema.nullable(),
+    evaluatorMetrics: ParticipantMetricsSchema.nullable(),
+    diffPatch: z.string(),
+    error: z.string().nullable(),
+    startedAt: z.string().datetime().nullable(),
+    completedAt: z.string().datetime().nullable(),
+  })
+  .superRefine((trial, context) => {
+    if (
+      (trial.status === "passed" || trial.status === "failed") &&
+      (trial.participantMetrics === null || trial.verification === null)
+    ) {
+      context.addIssue({
+        code: "custom",
+        path: ["verification"],
+        message: "Terminal trials require participant metrics and verification evidence.",
+      });
+    }
+    if (trial.status === "invalid" && (trial.error === null || trial.error.length === 0)) {
+      context.addIssue({
+        code: "custom",
+        path: ["error"],
+        message: "Invalid trials require infrastructure error evidence.",
+      });
+    }
+  });
 
 export const BenchmarkRunSchema = z.object({
   id: z.string().min(1),

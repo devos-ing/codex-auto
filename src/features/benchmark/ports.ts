@@ -42,12 +42,20 @@ export type WorktreePort = {
   remove(repoPath: string, worktreePath: string): Promise<void>;
 };
 export type BenchmarkParticipant = {
-  run(input: ParticipantInput, emitEvent: (event: ParticipantEvent) => void, signal?: AbortSignal): Promise<ParticipantResult>;
+  run(
+    input: ParticipantInput,
+    emitEvent: (event: ParticipantEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<ParticipantResult>;
 };
 export type VerificationPort = {
   verify(worktreePath: string, commands: string[], signal?: AbortSignal): Promise<VerificationResult>;
 };
 export type EvaluationPort = {
-  evaluate(input: EvaluationInput, emitEvent: (event: ParticipantEvent) => void, signal?: AbortSignal): Promise<QualityEvaluation>;
+  evaluate(
+    input: EvaluationInput,
+    emitEvent: (event: ParticipantEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<QualityEvaluation>;
 };
 export type EnvironmentProbePort = { probe(): Promise<BenchmarkEnvironment> };

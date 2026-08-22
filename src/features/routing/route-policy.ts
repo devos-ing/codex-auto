@@ -71,17 +71,8 @@ export function planRoute(classification: TaskClassification): RoutePlan {
   }
 
   if (classification.needsRepoResearch) {
-    const useLocalRoute =
-      classification.scope === "local" && classification.architectureRisk < 5;
-    stages.push(
-      stage(
-        "investigate",
-        "founding-engineer",
-        useLocalRoute ? "luna" : "terra",
-        "high",
-        "read-only",
-      ),
-    );
+    const useLocalRoute = classification.scope === "local" && classification.architectureRisk < 5;
+    stages.push(stage("investigate", "founding-engineer", useLocalRoute ? "luna" : "terra", "high", "read-only"));
     receipts.push(
       receipt(
         useLocalRoute ? "investigation-local" : "investigation-broad",
@@ -111,11 +102,7 @@ export function planRoute(classification: TaskClassification): RoutePlan {
 
   stages.push(stage("plan", "to-spec", "terra", "high", "read-only"));
   receipts.push(
-    receipt(
-      "plan-specification",
-      "plan",
-      "A validated implementation contract is required before workspace writes.",
-    ),
+    receipt("plan-specification", "plan", "A validated implementation contract is required before workspace writes."),
   );
 
   const useLocalImplementation =
@@ -124,15 +111,7 @@ export function planRoute(classification: TaskClassification): RoutePlan {
     !classification.securitySensitive &&
     !classification.concurrencySensitive &&
     !classification.irreversibleChange;
-  stages.push(
-    stage(
-      "implement",
-      "tdd",
-      useLocalImplementation ? "luna" : "terra",
-      "high",
-      "workspace-write",
-    ),
-  );
+  stages.push(stage("implement", "tdd", useLocalImplementation ? "luna" : "terra", "high", "workspace-write"));
   receipts.push(
     receipt(
       useLocalImplementation ? "implementation-local" : "implementation-cross-module",

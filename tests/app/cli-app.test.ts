@@ -10,12 +10,29 @@ import { SqliteRunLedger } from "../../src/infrastructure/sqlite/sqlite-run-ledg
 const createdDirectories: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(
-    createdDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })),
-  );
+  await Promise.all(createdDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
 describe("CLI application", () => {
+  test("renders help for the short help option", async () => {
+    const lines: string[] = [];
+
+    const exitCode = await runCli(["-h"], {
+      ledger: {} as SqliteRunLedger,
+      orchestrator: {} as Orchestrator,
+      terminal: {
+        write: (line) => lines.push(line),
+        writeError: (line) => lines.push(`ERROR: ${line}`),
+      },
+      doctor: async () => ({ ok: true, checks: [] }),
+      benchmark: async () => 0,
+    });
+
+    expect(exitCode).toBe(0);
+    expect(lines.join("\n")).toContain('codex-auto "task"');
+    expect(lines.join("\n")).not.toContain("ERROR:");
+  });
+
   test("supports the task-first shortcut and explains the approval pause", async () => {
     const directory = await mkdtemp(join(tmpdir(), "codex-auto-cli-"));
     createdDirectories.push(directory);
@@ -52,16 +69,13 @@ describe("CLI application", () => {
       writeError: (line) => lines.push(`ERROR: ${line}`),
     };
 
-    const exitCode = await runCli(
-      ["add an avatar field", "--repo", "/workspace/product", "--explain"],
-      {
-        ledger,
-        orchestrator,
-        terminal,
-        doctor: async () => ({ ok: true, checks: [] }),
-        benchmark: async () => 0,
-      },
-    );
+    const exitCode = await runCli(["add an avatar field", "--repo", "/workspace/product", "--explain"], {
+      ledger,
+      orchestrator,
+      terminal,
+      doctor: async () => ({ ok: true, checks: [] }),
+      benchmark: async () => 0,
+    });
 
     expect(exitCode).toBe(0);
     expect(calls).toEqual(["plan"]);
@@ -85,19 +99,16 @@ describe("CLI application", () => {
     };
     const lines: string[] = [];
 
-    const exitCode = await runCli(
-      ["run", "design a billing workflow", "--repo", "/workspace/product", "--dry-run"],
-      {
-        ledger,
-        orchestrator: new Orchestrator(ledger, executor),
-        terminal: {
-          write: (line) => lines.push(line),
-          writeError: (line) => lines.push(`ERROR: ${line}`),
-        },
-        doctor: async () => ({ ok: true, checks: [] }),
-        benchmark: async () => 0,
+    const exitCode = await runCli(["run", "design a billing workflow", "--repo", "/workspace/product", "--dry-run"], {
+      ledger,
+      orchestrator: new Orchestrator(ledger, executor),
+      terminal: {
+        write: (line) => lines.push(line),
+        writeError: (line) => lines.push(`ERROR: ${line}`),
       },
-    );
+      doctor: async () => ({ ok: true, checks: [] }),
+      benchmark: async () => 0,
+    });
 
     expect(exitCode).toBe(0);
     expect(lines.join("\n")).toContain("dry_run");
