@@ -1,0 +1,394 @@
+import { describe, expect, test } from "bun:test";
+import {
+  assemblePlanInputContext,
+  assembleStageContext,
+  validateStageResultAgainstPlan,
+} from "../../src/features/context/context-assembler.ts";
+import { createPlanReference } from "../../src/features/context/approved-plan.ts";
+import type { ApprovedPlan } from "../../src/features/context/approved-plan.ts";
+import type { ContextPacket, Escalation, StageAttempt } from "../../src/features/runs/run.ts";
+import type { StageKind } from "../../src/features/routing/route-policy.ts";
+
+const plan: ApprovedPlan = {
+  version: 1,
+  goal: "Prevent duplicate pending invitations.",
+  scope: ["Invitation creation path"],
+  nonGoals: ["Redesign team membership"],
+  constraints: ["Preserve the public CLI"],
+  steps: [
+    {
+      id: "validate-pending-invitation",
+      outcome: "Duplicate pending invitations are rejected.",
+      acceptanceCriteria: ["The focused test passes."],
+    },
+    {
+      id: "verify-invitation",
+      outcome: "Invitation creation remains verified.",
+      acceptanceCriteria: ["The full test suite passes."],
+    },
+  ],
+  verificationCommands: ["bun test tests/invitations.test.ts"],
+};
+
+const planReference = createPlanReference(plan);
+
+function packet(overrides: Partial<ContextPacket> = {}): ContextPacket {
+  return {
+    outcome: "completed",
+    summary: "Stage completed.",
+    decisions: [],
+    evidence: [],
+    openQuestions: [],
+    artifacts: [],
+    escalation: null,
+    ...overrides,
+  };
+}
+
+function completedAttempt(kind: StageKind, ordinal: number, output: ContextPacket): StageAttempt {
+  return {
+    id: `${kind}-${ordinal}`,
+    runId: "run-1",
+    ownerToken: "owner-1",
+    ordinal,
+    kind,
+    status: "completed",
+    plan: {
+      kind,
+      skill: null,
+      modelRole: "terra",
+      effort: "high",
+      access: kind === "implement" ? "workspace-write" : "read-only",
+    },
+    input: "compact input",
+    classification: null,
+    output,
+    error: null,
+    startedAt: "2026-08-22T00:00:00.000Z",
+    completedAt: "2026-08-22T00:01:00.000Z",
+  };
+}
+
+function implementationPacket(completedStepIds: string[]): ContextPacket {
+  return packet({
+    planReference,
+    implementationResult: {
+      completedStepIds,
+      changedArtifacts: ["src/invitations.ts"],
+      verificationEvidence: ["bun test tests/invitations.test.ts"],
+    },
+  });
+}
+
+function reviewPacket(
+  findings: Array<{
+    id: string;
+    planStepId: string | null;
+    priority: "P0" | "P1" | "P2" | "P3";
+  }>,
+): ContextPacket {
+  return packet({
+    planReference,
+    reviewFindings: findings.map((finding) => ({
+      ...finding,
+      summary: `${finding.id} summary`,
+      evidence: [`${finding.id} evidence`],
+      requiredChange: `${finding.id} required change`,
+    })),
+  });
+}
+
+function escalation(): Escalation {
+  return {
+    reason: "The API contract contradicts the approved approach.",
+    evidence: ["Repository evidence"],
+    affectedPlanStep: "verify-invitation",
+    decisionRequired: "Choose the supported API contract.",
+  };
+}
+
+describe("context assembler", () => {
+  test("planning projects only the latest completed investigation", () => {
+    const assembled = assemblePlanInputContext([
+      completedAttempt("investigate", 1, packet({ summary: "old investigation", evidence: ["old"] })),
+      completedAttempt(
+        "investigate",
+        2,
+        packet({
+          summary: "latest investigation",
+          decisions: ["Use the invitation repository."],
+          evidence: ["latest evidence"],
+          openQuestions: ["Which error text is stable?"],
+          artifacts: ["src/invitations.ts"],
+        }),
+      ),
+      completedAttempt("review", 3, reviewPacket([])),
+    ]);
+
+    expect(assembled.context).toEqual({
+      targetStage: "plan",
+      investigation: {
+        summary: "latest investigation",
+        decisions: ["Use the invitation repository."],
+        evidence: ["latest evidence"],
+        openQuestions: ["Which error text is stable?"],
+        artifacts: ["src/invitations.ts"],
+      },
+    });
+    expect(assembled.metrics.sourcePacketCount).toBe(1);
+  });
+
+  test("first implementation opens every approved step without investigation content", () => {
+    const assembled = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [completedAttempt("investigate", 1, packet({ summary: "investigation transcript" }))],
+      escalation: null,
+    });
+
+    expect(assembled.context).toMatchObject({
+      targetStage: "implement",
+      openStepIds: ["validate-pending-invitation", "verify-invitation"],
+      unresolvedFindings: [],
+      resolutionAdvice: null,
+    });
+    expect(JSON.stringify(assembled.context)).not.toContain("investigation transcript");
+  });
+
+  test("revision implementation uses only blocking findings from the latest review", () => {
+    const assembled = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"])),
+        completedAttempt(
+          "review",
+          2,
+          reviewPacket([
+            { id: "verification-missing", planStepId: "verify-invitation", priority: "P2" },
+            { id: "advisory", planStepId: "validate-pending-invitation", priority: "P3" },
+          ]),
+        ),
+      ],
+      escalation: null,
+    });
+
+    expect(assembled.context).toMatchObject({
+      targetStage: "implement",
+      openStepIds: ["verify-invitation"],
+      unresolvedFindings: [{ id: "verification-missing", priority: "P2" }],
+      resolutionAdvice: null,
+    });
+  });
+
+  test("a later review resolves omitted findings and retains repeated stable IDs", () => {
+    const resolved = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        completedAttempt("review", 1, reviewPacket([{ id: "fixed", planStepId: "verify-invitation", priority: "P1" }])),
+        completedAttempt("review", 2, reviewPacket([])),
+      ],
+      escalation: null,
+    });
+    const unresolved = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        completedAttempt(
+          "review",
+          1,
+          reviewPacket([{ id: "still-open", planStepId: "verify-invitation", priority: "P1" }]),
+        ),
+        completedAttempt(
+          "review",
+          2,
+          reviewPacket([{ id: "still-open", planStepId: "verify-invitation", priority: "P1" }]),
+        ),
+      ],
+      escalation: null,
+    });
+
+    expect(resolved.context).toMatchObject({ unresolvedFindings: [] });
+    expect(unresolved.context).toMatchObject({ unresolvedFindings: [{ id: "still-open" }] });
+  });
+
+  test("blocking findings without a plan step remain unresolved without reopening a step", () => {
+    const assembled = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        completedAttempt("implement", 1, implementationPacket(plan.steps.map((step) => step.id))),
+        completedAttempt("review", 2, reviewPacket([{ id: "global-blocker", planStepId: null, priority: "P0" }])),
+      ],
+      escalation: null,
+    });
+
+    expect(assembled.context).toMatchObject({
+      openStepIds: [],
+      unresolvedFindings: [{ id: "global-blocker", planStepId: null, priority: "P0" }],
+    });
+  });
+
+  test("review receives the plan projection, latest implementation, and pending resolution advice", () => {
+    const assembled = assembleStageContext({
+      targetStage: "review",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"])),
+        completedAttempt(
+          "resolve_escalation",
+          2,
+          packet({ planReference, decisions: ["Use the documented endpoint."], evidence: ["API contract"] }),
+        ),
+      ],
+      escalation: null,
+    });
+
+    expect(assembled.context).toMatchObject({
+      targetStage: "review",
+      plan: { goal: "Prevent duplicate pending invitations." },
+      implementation: { completedStepIds: ["validate-pending-invitation"] },
+      resolutionAdvice: { decisions: ["Use the documented endpoint."], evidence: ["API contract"] },
+    });
+  });
+
+  test("rejects non-null finding step references outside the approved plan", () => {
+    expect(() =>
+      assembleStageContext({
+        targetStage: "implement",
+        approvedPlan: plan,
+        planReference,
+        attempts: [
+          completedAttempt("review", 1, reviewPacket([{ id: "invalid", planStepId: "missing", priority: "P1" }])),
+        ],
+        escalation: null,
+      }),
+    ).toThrow("unrecognized approved plan step");
+  });
+
+  test("first retry after escalation receives advice only until the target stage completes", () => {
+    const attempts = [
+      completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"])),
+      completedAttempt(
+        "resolve_escalation",
+        2,
+        packet({ planReference, decisions: ["Retain the current plan."], evidence: ["Decision record"] }),
+      ),
+    ];
+    const retry = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts,
+      escalation: null,
+    });
+    const later = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [...attempts, completedAttempt("implement", 3, implementationPacket(["verify-invitation"]))],
+      escalation: null,
+    });
+
+    expect(retry.context).toMatchObject({ resolutionAdvice: { decisions: ["Retain the current plan."] } });
+    expect(later.context).toMatchObject({ resolutionAdvice: null });
+  });
+
+  test("repeated cycles keep source packets bounded with pending resolution advice", () => {
+    const assembled = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"])),
+        completedAttempt("review", 2, reviewPacket([{ id: "old", planStepId: "verify-invitation", priority: "P2" }])),
+        completedAttempt("implement", 3, implementationPacket(["validate-pending-invitation"])),
+        completedAttempt(
+          "review",
+          4,
+          reviewPacket([{ id: "verification-missing", planStepId: "verify-invitation", priority: "P2" }]),
+        ),
+        completedAttempt(
+          "resolve_escalation",
+          5,
+          packet({ planReference, decisions: ["Use existing validation."], evidence: ["Repository evidence"] }),
+        ),
+      ],
+      escalation: null,
+    });
+
+    expect(assembled.context).toMatchObject({
+      targetStage: "implement",
+      openStepIds: ["verify-invitation"],
+      unresolvedFindings: [{ id: "verification-missing", priority: "P2" }],
+      resolutionAdvice: { decisions: ["Use existing validation."] },
+    });
+    expect(assembled.metrics.sourcePacketCount).toBeLessThanOrEqual(3);
+  });
+
+  test("rejects a plan digest mismatch before returning context", () => {
+    expect(() =>
+      assembleStageContext({
+        targetStage: "implement",
+        approvedPlan: plan,
+        planReference: {
+          version: 1,
+          digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        },
+        attempts: [],
+        escalation: null,
+      }),
+    ).toThrow("Approved plan digest does not match the pinned plan reference.");
+  });
+
+  test("validates completed implementation, review, and escalation-resolution packets against the plan", () => {
+    validateStageResultAgainstPlan({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      packet: implementationPacket(["verify-invitation"]),
+    });
+    expect(() =>
+      validateStageResultAgainstPlan({
+        targetStage: "implement",
+        approvedPlan: plan,
+        planReference,
+        packet: implementationPacket(["outside-plan"]),
+      }),
+    ).toThrow("unrecognized approved plan step");
+    expect(() =>
+      validateStageResultAgainstPlan({
+        targetStage: "review",
+        approvedPlan: plan,
+        planReference,
+        packet: reviewPacket([{ id: "invalid", planStepId: "outside-plan", priority: "P2" }]),
+      }),
+    ).toThrow("unrecognized approved plan step");
+  });
+
+  test("escalation resolution receives only the affected approved step and contradiction evidence", () => {
+    const assembled = assembleStageContext({
+      targetStage: "resolve_escalation",
+      approvedPlan: plan,
+      planReference,
+      attempts: [],
+      escalation: escalation(),
+    });
+
+    expect(assembled.context).toEqual({
+      targetStage: "resolve_escalation",
+      planReference,
+      approvedPlan: plan,
+      affectedStepId: "verify-invitation",
+      contradictionEvidence: ["Repository evidence"],
+      decisionRequired: "Choose the supported API contract.",
+    });
+  });
+});
