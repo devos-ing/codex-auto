@@ -216,6 +216,10 @@ export function validateStageResultAgainstPlan(input: StageResultValidationInput
     throw new Error("Approved plan digest does not match the pinned plan reference.");
   }
   const stepIds = new Set(approvedPlan.steps.map((step) => step.id));
+  if (value.packet.outcome === "escalate") {
+    if (value.packet.escalation === null) throw new Error("Escalation details are required for escalation output.");
+    assertKnownStepId(stepIds, value.packet.escalation.affectedPlanStep);
+  }
 
   if (value.targetStage === "implement") {
     const packet = ImplementationContextPacketSchema.parse(value.packet);
@@ -267,7 +271,7 @@ export function assembleStageContext(input: AssembleStageContextInput): Assemble
         unresolvedFindings,
         resolutionAdvice: advice,
       },
-      1 + (latestReview === null ? 0 : 1) + (advice === null ? 0 : 1),
+      (latestImplementation === null ? 0 : 1) + (latestReview === null ? 0 : 1) + (advice === null ? 0 : 1),
       [
         "approved_plan",
         "open_step_ids",
@@ -297,7 +301,7 @@ export function assembleStageContext(input: AssembleStageContextInput): Assemble
         implementation,
         resolutionAdvice: advice,
       },
-      2 + (advice === null ? 0 : 1),
+      1 + (advice === null ? 0 : 1),
       ["plan_projection", "implementation_result", ...(advice === null ? [] : (["resolution_advice"] as const))],
     );
   }
@@ -313,7 +317,7 @@ export function assembleStageContext(input: AssembleStageContextInput): Assemble
       contradictionEvidence: value.escalation.evidence,
       decisionRequired: value.escalation.decisionRequired,
     },
-    2,
+    1,
     ["approved_plan", "escalation"],
   );
 }

@@ -117,7 +117,7 @@ function methodologyInstruction(request: StageExecutionRequest): string {
     );
     if (request.stageContext?.targetStage === "implement" && request.stageContext.unresolvedFindings.length > 0) {
       instructions.push(
-        `This is a revision implementation pass. Resolve every blocking review finding and provide verification evidence: ${JSON.stringify(request.stageContext.unresolvedFindings)}`,
+        "This is a revision implementation pass. Resolve every blocking review finding in Incremental Context and provide verification evidence.",
       );
     }
   }

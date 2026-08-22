@@ -228,6 +228,7 @@ describe("context assembler", () => {
       resolutionAdvice: null,
     });
     expect(JSON.stringify(assembled.context)).not.toContain("investigation transcript");
+    expect(assembled.metrics.sourcePacketCount).toBe(0);
   });
 
   test("revision implementation uses only blocking findings from the latest review", () => {
@@ -255,6 +256,7 @@ describe("context assembler", () => {
       unresolvedFindings: [{ id: "verification-missing", priority: "P2" }],
       resolutionAdvice: null,
     });
+    expect(assembled.metrics.sourcePacketCount).toBe(2);
   });
 
   test("a later review resolves omitted findings and retains repeated stable IDs", () => {
@@ -332,6 +334,7 @@ describe("context assembler", () => {
       implementation: { completedStepIds: ["validate-pending-invitation"] },
       resolutionAdvice: { decisions: ["Use the documented endpoint."], evidence: ["API contract"] },
     });
+    expect(assembled.metrics.sourcePacketCount).toBe(2);
   });
 
   test("rejects non-null finding step references outside the approved plan", () => {
@@ -468,8 +471,8 @@ describe("context assembler", () => {
 
     expect(unrelated.context).toMatchObject({ resolutionAdvice: null });
     expect(pendingTarget.context).toMatchObject({ resolutionAdvice: { decisions: ["Retry implementation only."] } });
-    expect(unrelated.metrics.sourcePacketCount).toBeLessThanOrEqual(2);
-    expect(pendingTarget.metrics.sourcePacketCount).toBeLessThanOrEqual(3);
+    expect(unrelated.metrics.sourcePacketCount).toBe(1);
+    expect(pendingTarget.metrics.sourcePacketCount).toBe(3);
   });
 
   test("repeated cycles keep source packets bounded with pending resolution advice", () => {
@@ -502,7 +505,7 @@ describe("context assembler", () => {
       unresolvedFindings: [{ id: "verification-missing", priority: "P2" }],
       resolutionAdvice: { decisions: ["Use existing validation."] },
     });
-    expect(assembled.metrics.sourcePacketCount).toBeLessThanOrEqual(3);
+    expect(assembled.metrics.sourcePacketCount).toBe(3);
   });
 
   test("rejects a plan digest mismatch before returning context", () => {
@@ -565,5 +568,6 @@ describe("context assembler", () => {
       contradictionEvidence: ["Repository evidence"],
       decisionRequired: "Choose the supported API contract.",
     });
+    expect(assembled.metrics.sourcePacketCount).toBe(1);
   });
 });

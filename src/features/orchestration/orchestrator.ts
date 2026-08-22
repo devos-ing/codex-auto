@@ -200,9 +200,14 @@ export class Orchestrator {
 
         if (current.kind === "plan" && run.autoApprove) {
           const planned = PlanContextPacketSchema.parse(result.packet);
-          if (!this.#ledger.pinOwnedApprovedPlan(run.id, ownerToken, planned.proposedPlan)) {
+          const nextStageIndex = stageIndex + 1;
+          if (
+            !this.#ledger.pinOwnedApprovedPlan(run.id, ownerToken, planned.proposedPlan, nextStageIndex, result.packet)
+          ) {
             throw new Error(`Run ownership lost or approved plan changed: ${run.id}`);
           }
+          stageIndex = nextStageIndex;
+          continue;
         }
 
         if (current.kind === "review" && requiresRevision(result.packet)) {
@@ -348,7 +353,7 @@ export class Orchestrator {
         });
       }
     } catch {
-      const stableError = "Stage result is stale or incompatible with the pinned approved plan.";
+      const stableError = "Stage result is invalid structured output or incompatible with the pinned approved plan.";
       if (!this.#ledger.failStage(attemptId, ownerToken, stableError)) {
         throw new Error(`Run ownership lost: ${run.id}`);
       }

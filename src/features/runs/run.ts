@@ -23,13 +23,13 @@ export const RunStatusSchema = z.enum([
 export const EscalationSchema = z
   .object({
     reason: z.string().min(1),
-    evidence: z.array(z.string()),
+    evidence: z.array(z.string().min(1)).min(1),
     affectedPlanStep: z.string().min(1),
     decisionRequired: z.string().min(1),
   })
   .strict();
 
-const ContextPacketBaseSchema = z
+const ContextPacketCommonSchema = z
   .object({
     summary: z.string().min(1),
     decisions: z.array(z.string()),
@@ -38,14 +38,17 @@ const ContextPacketBaseSchema = z
     artifacts: z.array(z.string()),
     outcome: z.enum(["completed", "escalate"]),
     escalation: EscalationSchema.nullable(),
-    proposedPlan: ApprovedPlanSchema.optional(),
-    planReference: PlanReferenceSchema.optional(),
-    implementationResult: ImplementationResultSchema.optional(),
-    reviewFindings: z.array(ReviewFindingSchema).optional(),
   })
   .strict();
 
-function validateEscalation(packet: z.infer<typeof ContextPacketBaseSchema>, context: z.RefinementCtx): void {
+const ContextPacketBaseSchema = ContextPacketCommonSchema.extend({
+  proposedPlan: ApprovedPlanSchema.optional(),
+  planReference: PlanReferenceSchema.optional(),
+  implementationResult: ImplementationResultSchema.optional(),
+  reviewFindings: z.array(ReviewFindingSchema).optional(),
+}).strict();
+
+function validateEscalation(packet: z.infer<typeof ContextPacketCommonSchema>, context: z.RefinementCtx): void {
   const validCompleted = packet.outcome === "completed" && packet.escalation === null;
   const validEscalation = packet.outcome === "escalate" && packet.escalation !== null;
   if (!validCompleted && !validEscalation) {
@@ -59,16 +62,16 @@ function validateEscalation(packet: z.infer<typeof ContextPacketBaseSchema>, con
 
 export const ContextPacketSchema = ContextPacketBaseSchema.superRefine(validateEscalation);
 
-export const PlanContextPacketSchema = ContextPacketBaseSchema.extend({
+export const PlanContextPacketSchema = ContextPacketCommonSchema.extend({
   proposedPlan: ApprovedPlanSchema,
 }).superRefine(validateEscalation);
 
-export const ImplementationContextPacketSchema = ContextPacketBaseSchema.extend({
+export const ImplementationContextPacketSchema = ContextPacketCommonSchema.extend({
   planReference: PlanReferenceSchema,
   implementationResult: ImplementationResultSchema,
 }).superRefine(validateEscalation);
 
-export const ReviewContextPacketSchema = ContextPacketBaseSchema.extend({
+export const ReviewContextPacketSchema = ContextPacketCommonSchema.extend({
   planReference: PlanReferenceSchema,
   reviewFindings: z.array(ReviewFindingSchema),
 })
@@ -87,7 +90,7 @@ export const ReviewContextPacketSchema = ContextPacketBaseSchema.extend({
     }
   });
 
-export const EscalationResolutionContextPacketSchema = ContextPacketBaseSchema.extend({
+export const EscalationResolutionContextPacketSchema = ContextPacketCommonSchema.extend({
   planReference: PlanReferenceSchema,
 }).superRefine(validateEscalation);
 

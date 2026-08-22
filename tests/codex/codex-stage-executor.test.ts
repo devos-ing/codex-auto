@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { z } from "zod";
 import {
   ContextPacketSchema,
+  EscalationSchema,
   EscalationResolutionContextPacketSchema,
   ImplementationContextPacketSchema,
   PlanContextPacketSchema,
@@ -138,6 +139,41 @@ describe("Codex stage executor", () => {
         reviewFindings: [finding, { ...finding, summary: "Same finding under another summary." }],
       }),
     ).toThrow(/Review finding ID must be unique/);
+  });
+
+  test("requires escalation evidence to contain a non-empty string", () => {
+    const validEscalation = {
+      reason: "Repository contradiction",
+      evidence: ["src/invitations.ts:12"],
+      affectedPlanStep: "validate-pending-invitation",
+      decisionRequired: "Choose the supported contract.",
+    };
+
+    expect(() => EscalationSchema.parse({ ...validEscalation, evidence: [] })).toThrow();
+    expect(() => EscalationSchema.parse({ ...validEscalation, evidence: [""] })).toThrow();
+  });
+
+  test("dedicated result schemas reject and do not advertise sibling stage fields", () => {
+    const planPacket = { ...completedPacket, proposedPlan };
+    const implementationPacket = { ...completedPacket, planReference, implementationResult };
+    const reviewPacket = { ...completedPacket, planReference, reviewFindings: [finding] };
+    const resolutionPacket = { ...completedPacket, planReference };
+
+    expect(() => PlanContextPacketSchema.parse({ ...planPacket, implementationResult })).toThrow();
+    expect(() =>
+      ImplementationContextPacketSchema.parse({ ...implementationPacket, reviewFindings: [finding] }),
+    ).toThrow();
+    expect(() => ReviewContextPacketSchema.parse({ ...reviewPacket, proposedPlan })).toThrow();
+    expect(() => EscalationResolutionContextPacketSchema.parse({ ...resolutionPacket, reviewFindings: [] })).toThrow();
+
+    expect(Object.keys(z.toJSONSchema(PlanContextPacketSchema).properties ?? {})).not.toContain("implementationResult");
+    expect(Object.keys(z.toJSONSchema(ImplementationContextPacketSchema).properties ?? {})).not.toContain(
+      "reviewFindings",
+    );
+    expect(Object.keys(z.toJSONSchema(ReviewContextPacketSchema).properties ?? {})).not.toContain("proposedPlan");
+    expect(Object.keys(z.toJSONSchema(EscalationResolutionContextPacketSchema).properties ?? {})).not.toContain(
+      "reviewFindings",
+    );
   });
 
   test("rejects malformed or extra telemetry and failure payload fields", () => {
@@ -679,6 +715,7 @@ describe("Codex stage executor", () => {
     expect(requests[0]?.prompt.split(marker)[0]).toBe(requests[1]?.prompt.split(marker)[0]);
     expect(requests[0]?.prompt).toContain(`Approved Plan Context: ${JSON.stringify(proposedPlan)}`);
     expect(requests[1]?.prompt).toContain("duplicate-invitation-check-missing");
+    expect(requests[1]?.prompt.split(finding.requiredChange)).toHaveLength(2);
     expect(requests[1]?.prompt).toContain("Implementation output must report cumulative completedStepIds");
     expect(requests[1]?.prompt).not.toContain("Prior Context Packets");
     expect(JSON.parse(requests[1]?.outputSchemaJson ?? "{}")).toMatchObject({

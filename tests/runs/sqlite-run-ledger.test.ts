@@ -169,8 +169,8 @@ describe("SQLite run ledger", () => {
     ledger.updateProgress(manualRun.id, "awaiting_approval", 1, proposedPlanPacket);
     ledger.approveRun(manualRun.id);
     expect(ledger.claimRun(automaticRun.id, "owner-auto", "2026-08-20T10:05:00.000Z")).toBe(true);
-    ledger.updateOwnedProgress(automaticRun.id, "owner-auto", "running", 1, proposedPlanPacket);
-    expect(ledger.pinOwnedApprovedPlan(automaticRun.id, "owner-auto", proposedPlan)).toBe(true);
+    expect(ledger.updateOwnedProgress(automaticRun.id, "owner-auto", "running", 0, null)).toBe(true);
+    expect(ledger.pinOwnedApprovedPlan(automaticRun.id, "owner-auto", proposedPlan, 1, proposedPlanPacket)).toBe(true);
 
     const manual = ledger.getRun(manualRun.id);
     const automatic = ledger.getRun(automaticRun.id);
@@ -181,6 +181,8 @@ describe("SQLite run ledger", () => {
     });
     expect(automatic).toMatchObject({
       status: "running",
+      currentStageIndex: 1,
+      latestPacket: proposedPlanPacket,
       implementationApproved: true,
       approvedPlan: proposedPlan,
     });
@@ -288,15 +290,19 @@ describe("SQLite run ledger", () => {
     });
     expect(ledger.claimRun(run.id, "owner-auto", "2026-08-20T10:05:00.000Z")).toBe(true);
     expect(ledger.updateOwnedProgress(run.id, "owner-auto", "running", 1, proposedPlanPacket)).toBe(true);
-    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-lost", proposedPlan)).toBe(false);
-    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", proposedPlan)).toBe(true);
+    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-lost", proposedPlan, 1, proposedPlanPacket)).toBe(false);
+    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", proposedPlan, 1, proposedPlanPacket)).toBe(true);
     const first = ledger.getRun(run.id);
     const replacementPlan: ApprovedPlan = { ...proposedPlan, goal: "Replace the invitation plan." };
+    const replacementPacket = { ...proposedPlanPacket, proposedPlan: replacementPlan };
 
-    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", replacementPlan)).toBe(false);
+    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", proposedPlan, 1, proposedPlanPacket)).toBe(true);
+    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", replacementPlan, 2, replacementPacket)).toBe(false);
     expect(ledger.getRun(run.id)).toMatchObject({
       approvedPlan: first?.approvedPlan,
       approvedPlanReference: first?.approvedPlanReference,
+      currentStageIndex: 1,
+      latestPacket: proposedPlanPacket,
     });
     ledger.close();
   });
@@ -314,7 +320,7 @@ describe("SQLite run ledger", () => {
 
     for (const status of ["created", "failed", "completed", "needs_decision"] as const) {
       expect(ledger.updateOwnedProgress(run.id, "owner-auto", status, 1, null)).toBe(true);
-      expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", proposedPlan)).toBe(false);
+      expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", proposedPlan, 2, proposedPlanPacket)).toBe(false);
       expect(ledger.getRun(run.id)).toMatchObject({
         status,
         implementationApproved: false,

@@ -32,7 +32,13 @@ export type RunLedger = {
     latestPacket: ContextPacket | null,
   ): boolean;
   approveRun(id: string): void;
-  pinOwnedApprovedPlan(id: string, ownerToken: string, proposedPlan: ApprovedPlan): boolean;
+  pinOwnedApprovedPlan(
+    id: string,
+    ownerToken: string,
+    proposedPlan: ApprovedPlan,
+    nextStageIndex: number,
+    latestPlanPacket: ContextPacket,
+  ): boolean;
   claimRun(id: string, ownerToken: string, leaseExpiresAt: string): boolean;
   releaseRun(id: string, ownerToken: string): void;
   renewClaim(id: string, ownerToken: string, leaseExpiresAt: string): boolean;

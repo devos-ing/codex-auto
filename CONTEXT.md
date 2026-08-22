@@ -16,7 +16,7 @@ One fresh Codex execution with a single responsibility, explicit access level, s
 
 ### Context Packet
 
-The validated, compact output passed between stages instead of replaying full transcripts.
+A durable, validated stage output and source record used by ContextAssembler to derive target-specific Stage Context.
 
 ### Proposed Plan
 

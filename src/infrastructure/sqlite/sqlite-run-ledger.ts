@@ -506,16 +506,27 @@ export class SqliteRunLedger implements RunLedger {
       } catch {
         throw new Error(`Run ${id} has no valid proposed plan to approve.`);
       }
-      if (!this.#pinApprovedPlan(id, null, proposedPlan, "created")) {
+      if (!this.#pinApprovedPlan(id, null, proposedPlan, "created", null, null)) {
         throw new Error(`Run ${id} already has a different approved plan.`);
       }
     });
     approve.immediate();
   }
 
-  pinOwnedApprovedPlan(id: string, ownerToken: string, proposedPlan: ApprovedPlan): boolean {
+  pinOwnedApprovedPlan(
+    id: string,
+    ownerToken: string,
+    proposedPlan: ApprovedPlan,
+    nextStageIndex: number,
+    latestPlanPacket: ContextPacket,
+  ): boolean {
     const plan = ApprovedPlanSchema.parse(proposedPlan);
-    const pin = this.#database.transaction(() => this.#pinApprovedPlan(id, ownerToken, plan, "running"));
+    const stageIndex = z.number().int().min(0).parse(nextStageIndex);
+    const packet = PlanContextPacketSchema.parse(latestPlanPacket);
+    if (!samePlanReference(createPlanReference(plan), createPlanReference(packet.proposedPlan))) return false;
+    const pin = this.#database.transaction(() =>
+      this.#pinApprovedPlan(id, ownerToken, plan, "running", stageIndex, packet),
+    );
     return pin.immediate();
   }
 
@@ -543,6 +554,8 @@ export class SqliteRunLedger implements RunLedger {
     ownerToken: string | null,
     proposedPlan: ApprovedPlan,
     status: "created" | "running",
+    nextStageIndex: number | null,
+    latestPlanPacket: ContextPacket | null,
   ): boolean {
     const current = this.#selectApprovalRun(id);
     if (current === null) return false;
@@ -551,23 +564,32 @@ export class SqliteRunLedger implements RunLedger {
 
     const canonicalPlan = serializeApprovedPlan(proposedPlan);
     const planReference = createPlanReference(proposedPlan);
+    const latestPacketJson = latestPlanPacket === null ? null : JSON.stringify(latestPlanPacket);
     const existingReference = this.#storedPlanReference(id, current);
     if (existingReference !== null) {
       if (!samePlanReference(existingReference, planReference)) return false;
       const existingResult = this.#database
-        .query<void, [string, string, string, string | null, string | null]>(
+        .query<void, [string, number | null, string | null, string, string, string | null, string | null]>(
           `
           UPDATE runs
-          SET implementation_approved = 1, status = ?, updated_at = ?
+          SET
+            implementation_approved = 1,
+            status = ?,
+            current_stage_index = COALESCE(?, current_stage_index),
+            latest_packet_json = COALESCE(?, latest_packet_json),
+            updated_at = ?
           WHERE id = ? AND (? IS NULL OR (owner_token = ? AND status = 'running'))
         `,
         )
-        .run(status, this.#clock(), id, ownerToken, ownerToken);
+        .run(status, nextStageIndex, latestPacketJson, this.#clock(), id, ownerToken, ownerToken);
       return existingResult.changes === 1;
     }
 
     const result = this.#database
-      .query<void, [string, string, number, string, string, string, string | null, string | null]>(
+      .query<
+        void,
+        [string, string, number, string, number | null, string | null, string, string, string | null, string | null]
+      >(
         `
         UPDATE runs
         SET
@@ -576,6 +598,8 @@ export class SqliteRunLedger implements RunLedger {
           approved_plan_version = ?,
           implementation_approved = 1,
           status = ?,
+          current_stage_index = COALESCE(?, current_stage_index),
+          latest_packet_json = COALESCE(?, latest_packet_json),
           updated_at = ?
         WHERE id = ? AND (? IS NULL OR (owner_token = ? AND status = 'running'))
       `,
@@ -585,6 +609,8 @@ export class SqliteRunLedger implements RunLedger {
         planReference.digest,
         planReference.version,
         status,
+        nextStageIndex,
+        latestPacketJson,
         this.#clock(),
         id,
         ownerToken,
