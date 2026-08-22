@@ -8,12 +8,18 @@ import {
   ReviewContextPacketSchema,
 } from "../../src/features/runs/run.ts";
 import {
+  ContextAssemblyMetricsSchema,
   ContextAssembledEventPayloadSchema,
   ContextFailureEventPayloadSchema,
   EscalationStageContextSchema,
+  ImplementationResultSchema,
   ImplementationStageContextSchema,
   PlanInputContextSchema,
+  ResolutionAdviceSchema,
+  ReviewFindingSchema,
   ReviewStageContextSchema,
+  StageAttemptInputRecordSchema,
+  StageContextSchema,
 } from "../../src/features/context/stage-context.ts";
 import type { CodexProcessRequest } from "../../src/infrastructure/codex/codex-process.ts";
 import { CodexStageExecutor, type CodexProcessRunner } from "../../src/infrastructure/codex/codex-stage-executor.ts";
@@ -174,6 +180,19 @@ describe("Codex stage executor", () => {
       }),
     ).toThrow();
     expect(() =>
+      PlanInputContextSchema.parse({
+        targetStage: "plan",
+        investigation: {
+          summary: "Repository evidence was collected.",
+          decisions: [],
+          evidence: [],
+          openQuestions: [],
+          artifacts: [],
+          extra: "invalid",
+        },
+      }),
+    ).toThrow();
+    expect(() =>
       ImplementationStageContextSchema.parse({
         targetStage: "implement",
         planReference,
@@ -210,6 +229,86 @@ describe("Codex stage executor", () => {
         contradictionEvidence: ["src/invitations.ts:12"],
         decisionRequired: "Decide whether duplicate invitations are allowed.",
         extra: "invalid",
+      }),
+    ).toThrow();
+  });
+
+  test("rejects extra fields from new result packet and nested result contracts", () => {
+    expect(() => ContextPacketSchema.parse({ ...completedPacket, extra: "invalid" })).toThrow();
+    expect(() => PlanContextPacketSchema.parse({ ...completedPacket, proposedPlan, extra: "invalid" })).toThrow();
+    expect(() =>
+      ImplementationContextPacketSchema.parse({
+        ...completedPacket,
+        planReference,
+        implementationResult,
+        extra: "invalid",
+      }),
+    ).toThrow();
+    expect(() =>
+      ReviewContextPacketSchema.parse({
+        ...completedPacket,
+        planReference,
+        reviewFindings: [finding],
+        extra: "invalid",
+      }),
+    ).toThrow();
+    expect(() =>
+      EscalationResolutionContextPacketSchema.parse({ ...completedPacket, planReference, extra: "invalid" }),
+    ).toThrow();
+    expect(() => ReviewFindingSchema.parse({ ...finding, extra: "invalid" })).toThrow();
+    expect(() => ImplementationResultSchema.parse({ ...implementationResult, extra: "invalid" })).toThrow();
+    expect(() =>
+      ResolutionAdviceSchema.parse({
+        decisions: ["Continue with the approved plan."],
+        evidence: ["tests/invitations.test.ts"],
+        extra: "invalid",
+      }),
+    ).toThrow();
+  });
+
+  test("rejects extra fields from metrics, stage input, and context union contracts", () => {
+    const metrics = {
+      serializedBytes: 30,
+      sourcePacketCount: 2,
+      includedSections: ["approved_plan"],
+    };
+    expect(() => ContextAssemblyMetricsSchema.parse({ ...metrics, extra: "invalid" })).toThrow();
+    expect(() =>
+      StageAttemptInputRecordSchema.parse({
+        targetStage: "implement",
+        planReference,
+        context: metrics,
+        extra: "invalid",
+      }),
+    ).toThrow();
+    expect(() =>
+      StageContextSchema.parse({
+        targetStage: "plan",
+        investigation: null,
+        extra: "invalid",
+      }),
+    ).toThrow();
+  });
+
+  test("rejects malformed telemetry values", () => {
+    const assembledEvent = {
+      plan_version: 1,
+      plan_digest: planReference.digest,
+      serialized_bytes: 30,
+      source_packet_count: 2,
+      included_sections: ["approved_plan"],
+      target_stage: "implement",
+    };
+    expect(() =>
+      ContextAssembledEventPayloadSchema.parse({ ...assembledEvent, plan_digest: "sha256:not-a-digest" }),
+    ).toThrow();
+    expect(() => ContextAssembledEventPayloadSchema.parse({ ...assembledEvent, serialized_bytes: -1 })).toThrow();
+    expect(() => ContextAssembledEventPayloadSchema.parse({ ...assembledEvent, source_packet_count: -1 })).toThrow();
+    expect(() =>
+      ContextAssemblyMetricsSchema.parse({
+        serializedBytes: -1,
+        sourcePacketCount: 0,
+        includedSections: [],
       }),
     ).toThrow();
   });
