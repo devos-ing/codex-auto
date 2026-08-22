@@ -1,6 +1,14 @@
 import { z } from "zod";
+import {
+  ImplementationResultSchema,
+  ReviewFindingPrioritySchema,
+  ReviewFindingSchema,
+} from "../context/stage-context.ts";
 import { TaskClassificationSchema } from "../routing/classification.ts";
 import { RoutePlanSchema, StageKindSchema, StagePlanSchema } from "../routing/route-policy.ts";
+import { ApprovedPlanSchema, PlanReferenceSchema } from "../context/approved-plan.ts";
+
+export { ReviewFindingPrioritySchema, ReviewFindingSchema } from "../context/stage-context.ts";
 
 export const RunStatusSchema = z.enum([
   "created",
@@ -21,17 +29,6 @@ export const EscalationSchema = z
   })
   .strict();
 
-export const ReviewFindingPrioritySchema = z.enum(["P0", "P1", "P2", "P3"]);
-
-export const ReviewFindingSchema = z
-  .object({
-    priority: ReviewFindingPrioritySchema,
-    summary: z.string().min(1),
-    evidence: z.array(z.string().min(1)).min(1),
-    requiredChange: z.string().min(1),
-  })
-  .strict();
-
 const ContextPacketBaseSchema = z
   .object({
     summary: z.string().min(1),
@@ -41,6 +38,9 @@ const ContextPacketBaseSchema = z
     artifacts: z.array(z.string()),
     outcome: z.enum(["completed", "escalate"]),
     escalation: EscalationSchema.nullable(),
+    proposedPlan: ApprovedPlanSchema.optional(),
+    planReference: PlanReferenceSchema.optional(),
+    implementationResult: ImplementationResultSchema.optional(),
     reviewFindings: z.array(ReviewFindingSchema).optional(),
   })
   .strict();
@@ -59,8 +59,36 @@ function validateEscalation(packet: z.infer<typeof ContextPacketBaseSchema>, con
 
 export const ContextPacketSchema = ContextPacketBaseSchema.superRefine(validateEscalation);
 
+export const PlanContextPacketSchema = ContextPacketBaseSchema.extend({
+  proposedPlan: ApprovedPlanSchema,
+}).superRefine(validateEscalation);
+
+export const ImplementationContextPacketSchema = ContextPacketBaseSchema.extend({
+  planReference: PlanReferenceSchema,
+  implementationResult: ImplementationResultSchema,
+}).superRefine(validateEscalation);
+
 export const ReviewContextPacketSchema = ContextPacketBaseSchema.extend({
+  planReference: PlanReferenceSchema,
   reviewFindings: z.array(ReviewFindingSchema),
+})
+  .superRefine(validateEscalation)
+  .superRefine((packet, context) => {
+    const ids = new Set<string>();
+    for (const [index, finding] of packet.reviewFindings.entries()) {
+      if (ids.has(finding.id)) {
+        context.addIssue({
+          code: "custom",
+          path: ["reviewFindings", index, "id"],
+          message: `Review finding ID must be unique: ${finding.id}`,
+        });
+      }
+      ids.add(finding.id);
+    }
+  });
+
+export const EscalationResolutionContextPacketSchema = ContextPacketBaseSchema.extend({
+  planReference: PlanReferenceSchema,
 }).superRefine(validateEscalation);
 
 export const RunSchema = z.object({
@@ -73,6 +101,8 @@ export const RunSchema = z.object({
   implementationApproved: z.boolean(),
   classification: TaskClassificationSchema.nullable(),
   route: RoutePlanSchema.nullable(),
+  approvedPlan: ApprovedPlanSchema.nullable(),
+  approvedPlanReference: PlanReferenceSchema.nullable(),
   latestPacket: ContextPacketSchema.nullable(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

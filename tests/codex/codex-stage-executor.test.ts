@@ -1,8 +1,68 @@
 import { describe, expect, test } from "bun:test";
 import { z } from "zod";
-import { ContextPacketSchema, ReviewContextPacketSchema } from "../../src/features/runs/run.ts";
+import {
+  ContextPacketSchema,
+  EscalationResolutionContextPacketSchema,
+  ImplementationContextPacketSchema,
+  PlanContextPacketSchema,
+  ReviewContextPacketSchema,
+} from "../../src/features/runs/run.ts";
+import {
+  ContextAssembledEventPayloadSchema,
+  ContextFailureEventPayloadSchema,
+  EscalationStageContextSchema,
+  ImplementationStageContextSchema,
+  PlanInputContextSchema,
+  ReviewStageContextSchema,
+} from "../../src/features/context/stage-context.ts";
 import type { CodexProcessRequest } from "../../src/infrastructure/codex/codex-process.ts";
 import { CodexStageExecutor, type CodexProcessRunner } from "../../src/infrastructure/codex/codex-stage-executor.ts";
+
+const planReference = {
+  version: 1 as const,
+  digest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+};
+
+const proposedPlan = {
+  version: 1,
+  goal: "Prevent duplicate pending invitations.",
+  scope: ["Invitation creation path"],
+  nonGoals: ["Redesign team membership"],
+  constraints: ["Preserve the public CLI"],
+  steps: [
+    {
+      id: "validate-pending-invitation",
+      outcome: "Duplicate pending invitations are rejected.",
+      acceptanceCriteria: ["The focused test passes."],
+    },
+  ],
+  verificationCommands: ["bun test tests/invitations.test.ts"],
+};
+
+const implementationResult = {
+  completedStepIds: ["validate-pending-invitation"],
+  changedArtifacts: ["src/invitations.ts"],
+  verificationEvidence: ["bun test tests/invitations.test.ts: exit 0"],
+};
+
+const finding = {
+  id: "duplicate-invitation-check-missing",
+  planStepId: "validate-pending-invitation",
+  priority: "P1",
+  summary: "The duplicate check is missing.",
+  evidence: ["src/invitations.ts:12"],
+  requiredChange: "Reject a duplicate pending invitation.",
+};
+
+const completedPacket = {
+  outcome: "completed",
+  summary: "Stage completed.",
+  decisions: [],
+  evidence: [],
+  openQuestions: [],
+  artifacts: [],
+  escalation: null,
+};
 
 describe("Codex stage executor", () => {
   test("publishes a root-object schema for structured stage output", () => {
@@ -23,6 +83,135 @@ describe("Codex stage executor", () => {
         escalation: null,
       }),
     ).toMatchObject({ summary: "Legacy packet." });
+  });
+
+  test("requires a proposed plan from plan output", () => {
+    expect(() => PlanContextPacketSchema.parse(completedPacket)).toThrow();
+    expect(
+      PlanContextPacketSchema.parse({
+        ...completedPacket,
+        proposedPlan,
+      }),
+    ).toMatchObject({ proposedPlan });
+  });
+
+  test("requires a plan reference and implementation result from implementation output", () => {
+    expect(() => ImplementationContextPacketSchema.parse(completedPacket)).toThrow();
+    expect(
+      ImplementationContextPacketSchema.parse({
+        ...completedPacket,
+        planReference,
+        implementationResult,
+      }),
+    ).toMatchObject({ planReference, implementationResult });
+  });
+
+  test("requires a plan reference and review findings from review output", () => {
+    expect(() => ReviewContextPacketSchema.parse({ ...completedPacket, reviewFindings: [finding] })).toThrow();
+    expect(
+      ReviewContextPacketSchema.parse({
+        ...completedPacket,
+        planReference,
+        reviewFindings: [finding],
+      }),
+    ).toMatchObject({ planReference, reviewFindings: [finding] });
+  });
+
+  test("requires a plan reference from escalation resolution output", () => {
+    expect(() => EscalationResolutionContextPacketSchema.parse(completedPacket)).toThrow();
+    expect(EscalationResolutionContextPacketSchema.parse({ ...completedPacket, planReference })).toMatchObject({
+      planReference,
+    });
+  });
+
+  test("rejects duplicate review finding IDs", () => {
+    expect(() =>
+      ReviewContextPacketSchema.parse({
+        ...completedPacket,
+        planReference,
+        reviewFindings: [finding, { ...finding, summary: "Same finding under another summary." }],
+      }),
+    ).toThrow(/Review finding ID must be unique/);
+  });
+
+  test("rejects malformed or extra telemetry and failure payload fields", () => {
+    expect(() =>
+      ContextAssembledEventPayloadSchema.parse({
+        plan_version: 1,
+        plan_digest: planReference.digest,
+        serialized_bytes: 30,
+        source_packet_count: 2,
+        included_sections: ["approved_plan"],
+        target_stage: "implement",
+        unexpected: true,
+      }),
+    ).toThrow();
+    expect(() =>
+      ContextFailureEventPayloadSchema.parse({
+        targetStage: "implement",
+        reason: "Plan references differ.",
+        expectedPlanReference: planReference,
+        actualPlanReference: null,
+        extra: "invalid",
+      }),
+    ).toThrow();
+    expect(() =>
+      ContextFailureEventPayloadSchema.parse({
+        targetStage: "implement",
+        reason: "",
+        expectedPlanReference: planReference,
+        actualPlanReference: null,
+      }),
+    ).toThrow();
+  });
+
+  test("rejects extra fields from each structured stage context", () => {
+    expect(() =>
+      PlanInputContextSchema.parse({
+        targetStage: "plan",
+        investigation: null,
+        extra: "invalid",
+      }),
+    ).toThrow();
+    expect(() =>
+      ImplementationStageContextSchema.parse({
+        targetStage: "implement",
+        planReference,
+        approvedPlan: proposedPlan,
+        openStepIds: ["validate-pending-invitation"],
+        unresolvedFindings: [],
+        resolutionAdvice: null,
+        extra: "invalid",
+      }),
+    ).toThrow();
+    expect(() =>
+      ReviewStageContextSchema.parse({
+        targetStage: "review",
+        planReference,
+        plan: {
+          version: proposedPlan.version,
+          goal: proposedPlan.goal,
+          scope: proposedPlan.scope,
+          nonGoals: proposedPlan.nonGoals,
+          constraints: proposedPlan.constraints,
+          steps: proposedPlan.steps,
+        },
+        implementation: implementationResult,
+        resolutionAdvice: null,
+        extra: "invalid",
+      }),
+    ).toThrow();
+    expect(() =>
+      EscalationStageContextSchema.parse({
+        targetStage: "resolve_escalation",
+        planReference,
+        approvedPlan: proposedPlan,
+        affectedStepId: "validate-pending-invitation",
+        contradictionEvidence: ["src/invitations.ts:12"],
+        decisionRequired: "Decide whether duplicate invitations are allowed.",
+        extra: "invalid",
+      }),
+    ).toThrow();
   });
 
   test("runs classification with Luna medium in a fresh read-only process", async () => {
@@ -82,6 +271,8 @@ describe("Codex stage executor", () => {
             openQuestions: [],
             artifacts: ["src/invitations.ts"],
             escalation: null,
+            planReference,
+            implementationResult,
           }),
         };
       },
@@ -135,8 +326,11 @@ describe("Codex stage executor", () => {
             openQuestions: [],
             artifacts: [],
             escalation: null,
+            planReference,
             reviewFindings: [
               {
+                id: "team-membership-check-missing",
+                planStepId: "validate-pending-invitation",
                 priority: "P1",
                 summary: "Authorization is missing.",
                 evidence: ["src/invitations.ts:12"],
@@ -198,6 +392,8 @@ describe("Codex stage executor", () => {
             openQuestions: [],
             artifacts: ["src/invitations.ts"],
             escalation: null,
+            planReference,
+            implementationResult,
           }),
         };
       },
@@ -234,8 +430,11 @@ describe("Codex stage executor", () => {
           openQuestions: [],
           artifacts: [],
           escalation: null,
+          planReference,
           reviewFindings: [
             {
+              id: "duplicate-invitation-check-missing",
+              planStepId: "validate-pending-invitation",
               priority: "P2",
               summary: "Duplicate invitations are possible.",
               evidence: ["src/invitations.ts:12"],
