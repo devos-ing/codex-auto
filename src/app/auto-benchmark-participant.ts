@@ -1,5 +1,6 @@
 import { StageMetricsSchema } from "../features/benchmark/benchmark.ts";
 import { aggregateParticipantMetrics } from "../features/benchmark/metrics.ts";
+import { StageAttemptInputRecordSchema } from "../features/context/stage-context.ts";
 import {
   type BenchmarkParticipant,
   ParticipantEventSchema,
@@ -46,6 +47,13 @@ export class AutoBenchmarkParticipant implements BenchmarkParticipant {
       const durationMs =
         attempt.completedAt === null ? 0 : Math.max(0, Date.parse(attempt.completedAt) - Date.parse(attempt.startedAt));
       const metrics = aggregateParticipantMetrics(payloads, 1, durationMs);
+      let context = null;
+      try {
+        const input = StageAttemptInputRecordSchema.safeParse(JSON.parse(attempt.input));
+        if (input.success) context = input.data.context;
+      } catch {
+        context = null;
+      }
       return StageMetricsSchema.parse({
         stage: attempt.kind,
         modelRole: attempt.plan.modelRole,
@@ -53,6 +61,7 @@ export class AutoBenchmarkParticipant implements BenchmarkParticipant {
         tokens: metrics.tokens,
         reconnectCount: metrics.reconnectCount,
         executionMs: durationMs,
+        context,
       });
     });
     return ParticipantResultSchema.parse({ autoRunId: run.id, invocationCount: attempts.length, stageMetrics });

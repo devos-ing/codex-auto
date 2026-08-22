@@ -7,6 +7,7 @@ import { RunEventRelay } from "../../src/app/run-event-relay.ts";
 import { Orchestrator, type StageExecutor } from "../../src/features/orchestration/orchestrator.ts";
 import { aggregateInterruptedMetrics } from "../../src/features/benchmark/metrics.ts";
 import { createPlanReference, type ApprovedPlan } from "../../src/features/context/approved-plan.ts";
+import { StageAttemptInputRecordSchema } from "../../src/features/context/stage-context.ts";
 import { SqliteBenchmarkLedger } from "../../src/infrastructure/sqlite/sqlite-benchmark-ledger.ts";
 import { SqliteRunLedger } from "../../src/infrastructure/sqlite/sqlite-run-ledger.ts";
 
@@ -28,6 +29,28 @@ const approvedPlan: ApprovedPlan = {
 };
 const planReference = createPlanReference(approvedPlan);
 
+class StructuredContextRunLedger extends SqliteRunLedger {
+  override listStageAttempts(runId: string) {
+    const attempts = super.listStageAttempts(runId);
+    if (attempts.length !== 4 || !attempts.every((attempt) => attempt.status === "completed")) return attempts;
+    return attempts.map((attempt) => {
+      if (attempt.kind !== "implement") return attempt;
+      const input = StageAttemptInputRecordSchema.parse(JSON.parse(attempt.input));
+      return {
+        ...attempt,
+        input: JSON.stringify({
+          ...input,
+          context: {
+            serializedBytes: 842,
+            sourcePacketCount: 2,
+            includedSections: ["approved_plan", "open_step_ids", "unresolved_findings"],
+          },
+        }),
+      };
+    });
+  }
+}
+
 afterEach(async () => {
   await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
@@ -36,7 +59,7 @@ describe("AutoBenchmarkParticipant", () => {
   test("runs every selected Auto stage with candidate-worktree approval", async () => {
     const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-participant-"));
     directories.push(directory);
-    const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"));
+    const ledger = new StructuredContextRunLedger(join(directory, "runs.sqlite"));
     const events = new RunEventRelay();
     const recordUsage = (runId: string) => {
       const event = {
@@ -104,6 +127,11 @@ describe("AutoBenchmarkParticipant", () => {
     expect(result.invocationCount).toBe(4);
     expect(result.stageMetrics).toHaveLength(4);
     expect(result.stageMetrics.map((stage) => stage.tokens.inputTokens)).toEqual([1, 1, 1, 1]);
+    expect(result.stageMetrics.find((stage) => stage.stage === "implement")?.context).toEqual({
+      serializedBytes: 842,
+      sourcePacketCount: 2,
+      includedSections: ["approved_plan", "open_step_ids", "unresolved_findings"],
+    });
     ledger.close();
   });
 

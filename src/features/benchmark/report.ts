@@ -20,6 +20,7 @@ const VariantSummarySchema = z.object({
   inputTokenMedian: z.number().min(0),
   cachedInputTokenMedian: z.number().min(0),
   uncachedInputTokenMedian: z.number().min(0),
+  structuredContextBytesMedian: z.number().min(0),
   outputTokenMedian: z.number().min(0),
   reasoningOutputTokenMedian: z.number().min(0),
   executionMsMedian: z.number().min(0),
@@ -50,6 +51,14 @@ function summaryFor(variant: "auto" | "normal", trials: BenchmarkTrial[]): z.inf
     inputTokenMedian: median(passing.map((trial) => trial.participantMetrics?.tokens.inputTokens ?? 0)),
     cachedInputTokenMedian: median(passing.map((trial) => trial.participantMetrics?.tokens.cachedInputTokens ?? 0)),
     uncachedInputTokenMedian: median(passing.map((trial) => trial.participantMetrics?.tokens.uncachedInputTokens ?? 0)),
+    structuredContextBytesMedian: median(
+      passing.map(
+        (trial) =>
+          trial.attempts
+            .at(-1)
+            ?.stageMetrics.reduce((total, stage) => total + (stage.context?.serializedBytes ?? 0), 0) ?? 0,
+      ),
+    ),
     outputTokenMedian: median(passing.map((trial) => trial.participantMetrics?.tokens.outputTokens ?? 0)),
     reasoningOutputTokenMedian: median(
       passing.map((trial) => trial.participantMetrics?.tokens.reasoningOutputTokens ?? 0),
@@ -101,11 +110,11 @@ function renderTrial(trial: BenchmarkTrial): string {
           "",
           "Auto stage metrics:",
           "",
-          "| Stage | Model role | Effort | Execution ms | Input | Cached | Output | Reasoning | Reconnects |",
-          "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+          "| Stage | Model role | Effort | Execution ms | Context bytes | Sources | Input | Cached | Output | Reasoning | Reconnects |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
           ...attempt.stageMetrics.map(
             (stage) =>
-              `| ${stage.stage} | ${stage.modelRole} | ${stage.effort} | ${stage.executionMs} ms | ${stage.tokens.inputTokens} | ${stage.tokens.cachedInputTokens} | ${stage.tokens.outputTokens} | ${stage.tokens.reasoningOutputTokens} | ${stage.reconnectCount} |`,
+              `| ${stage.stage} | ${stage.modelRole} | ${stage.effort} | ${stage.executionMs} ms | ${stage.context?.serializedBytes ?? "-"} | ${stage.context?.sourcePacketCount ?? "-"} | ${stage.tokens.inputTokens} | ${stage.tokens.cachedInputTokens} | ${stage.tokens.outputTokens} | ${stage.tokens.reasoningOutputTokens} | ${stage.reconnectCount} |`,
           ),
         ];
   const attemptLines =
@@ -167,7 +176,7 @@ export function renderBenchmarkMarkdown(report: BenchmarkReport): string {
   const summaryRows = value.summaries
     .map(
       (item) =>
-        `| ${item.variant === "auto" ? "Auto" : "Normal"} | ${(item.passRate * 100).toFixed(0)}% | ${item.correctnessMedian} | ${item.scopeDisciplineMedian} | ${item.maintainabilityMedian} | ${item.uncachedInputTokenMedian} | ${item.executionMsMedian} | ${item.invalidCount} | ${item.reconnectCount} |`,
+        `| ${item.variant === "auto" ? "Auto" : "Normal"} | ${(item.passRate * 100).toFixed(0)}% | ${item.correctnessMedian} | ${item.scopeDisciplineMedian} | ${item.maintainabilityMedian} | ${item.uncachedInputTokenMedian} | ${item.structuredContextBytesMedian} | ${item.executionMsMedian} | ${item.invalidCount} | ${item.reconnectCount} |`,
     )
     .join("\n");
   const trialSections = value.trials.map(renderTrial).join("\n\n");
@@ -186,8 +195,8 @@ export function renderBenchmarkMarkdown(report: BenchmarkReport): string {
     "",
     "## Quality-first summary",
     "",
-    "| Variant | Pass rate | Correctness | Scope discipline | Maintainability | Uncached input | Execution ms | Invalid | Reconnects |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| Variant | Pass rate | Correctness | Scope discipline | Maintainability | Uncached input | Structured context bytes | Execution ms | Invalid | Reconnects |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     summaryRows,
     "",
     "Quality dimensions remain separate; this report has no universal winner when they conflict.",

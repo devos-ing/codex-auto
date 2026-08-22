@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { BenchmarkTrial } from "../../src/features/benchmark/benchmark.ts";
 import {
   buildBenchmarkReport,
   BenchmarkReportSchema,
@@ -38,7 +39,7 @@ describe("benchmark reports", () => {
       createdAt: "2026-08-21T00:00:00.000Z",
       updatedAt: "2026-08-21T00:00:01.000Z",
     };
-    const trials = ["auto", "normal"].map((variant, orderIndex) => ({
+    const trials: BenchmarkTrial[] = ["auto", "normal"].map((variant, orderIndex) => ({
       id: variant,
       benchmarkId: "bench",
       variant: variant as "auto" | "normal",
@@ -71,6 +72,20 @@ describe("benchmark reports", () => {
                     tokens: metrics.tokens,
                     reconnectCount: 0,
                     executionMs: 5,
+                    context: null,
+                  },
+                  {
+                    stage: "implement",
+                    modelRole: "terra" as const,
+                    effort: "high" as const,
+                    tokens: metrics.tokens,
+                    reconnectCount: 0,
+                    executionMs: 10,
+                    context: {
+                      serializedBytes: 842,
+                      sourcePacketCount: 2,
+                      includedSections: ["approved_plan", "open_step_ids", "unresolved_findings"],
+                    },
                   },
                 ]
               : [],
@@ -96,6 +111,9 @@ describe("benchmark reports", () => {
     expect(markdown).toContain("| Auto |");
     expect(markdown).toContain("| Normal |");
     expect(markdown).toContain("Uncached input");
+    expect(markdown).toContain("Structured context bytes");
+    expect(markdown).toContain("| Auto | 100% | 4 | 3 | 4 | 8 | 842 | 10 | 0 | 0 |");
+    expect(markdown).toContain("| Normal | 100% | 4 | 3 | 4 | 8 | 0 | 10 | 0 | 0 |");
     expect(markdown).toContain("Correctness");
     expect(markdown).toContain("Evaluator cost");
     expect(markdown).toContain("Participant tokens: input 10");
@@ -104,6 +122,11 @@ describe("benchmark reports", () => {
     expect(markdown).toContain("Reviewer rationale: good");
     expect(markdown).toContain("Worktree: setup 2 ms; cleanup 3 ms");
     expect(markdown).toContain("classify | luna | medium | 5 ms");
+    expect(markdown).toContain(
+      "| Stage | Model role | Effort | Execution ms | Context bytes | Sources | Input | Cached | Output | Reasoning | Reconnects |",
+    );
+    expect(markdown).toContain("| classify | luna | medium | 5 ms | - | - | 10 | 2 | 4 | 2 | 0 |");
+    expect(markdown).toContain("| implement | terra | high | 10 ms | 842 | 2 | 10 | 2 | 4 | 2 | 0 |");
     expect(markdown).not.toContain("Overall score");
     expect(BenchmarkReportSchema.parse(JSON.parse(renderBenchmarkJson(report)))).toEqual(report);
 

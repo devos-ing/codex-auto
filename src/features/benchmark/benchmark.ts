@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ContextAssemblyMetricsSchema } from "../context/stage-context.ts";
 
 export const JsonPayloadSchema = z.string().superRefine((payload, context) => {
   try {
@@ -65,6 +66,7 @@ export const StageMetricsSchema = z.object({
   tokens: TokenMetricsSchema,
   reconnectCount: z.number().int().min(0),
   executionMs: z.number().min(0),
+  context: ContextAssemblyMetricsSchema.nullable().default(null),
 });
 
 export const VerificationCommandResultSchema = z.object({
