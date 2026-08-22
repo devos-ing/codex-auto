@@ -68,14 +68,19 @@ function latestCompletedOutput(attempts: StageAttempt[], kind: StageAttempt["kin
   return latest;
 }
 
-function latestCompletedOrdinal(attempts: StageAttempt[], kind: StageAttempt["kind"]): number | null {
-  let latest: number | null = null;
+function resolutionTarget(attempts: StageAttempt[], resolution: CompletedOutputAttempt): CompletedOutputAttempt | null {
+  let target: CompletedOutputAttempt | null = null;
   for (const attempt of attempts) {
-    if (attempt.status === "completed" && attempt.kind === kind && (latest === null || attempt.ordinal > latest)) {
-      latest = attempt.ordinal;
-    }
+    if (
+      !isCompletedOutputAttempt(attempt) ||
+      attempt.kind === "resolve_escalation" ||
+      attempt.output.outcome !== "escalate" ||
+      attempt.ordinal >= resolution.ordinal
+    )
+      continue;
+    if (target === null || attempt.ordinal > target.ordinal) target = attempt;
   }
-  return latest;
+  return target;
 }
 
 function assertKnownStepId(stepIds: Set<string>, stepId: string): void {
@@ -150,8 +155,13 @@ function resolutionAdvice(
   if (targetStage === "resolve_escalation") return null;
   const resolution = latestCompletedOutput(attempts, "resolve_escalation");
   if (resolution === null) return null;
-  const targetOrdinal = latestCompletedOrdinal(attempts, targetStage);
-  if (targetOrdinal !== null && resolution.ordinal <= targetOrdinal) return null;
+  const target = resolutionTarget(attempts, resolution);
+  if (target?.kind !== targetStage) return null;
+  const consumed = attempts.some(
+    (attempt) =>
+      isCompletedOutputAttempt(attempt) && attempt.kind === targetStage && attempt.ordinal > resolution.ordinal,
+  );
+  if (consumed) return null;
   if (resolution.output.decisions.length === 0) return null;
   return ResolutionAdviceSchema.parse({
     decisions: resolution.output.decisions,

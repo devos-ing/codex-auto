@@ -80,6 +80,41 @@ function implementationPacket(completedStepIds: string[]): ContextPacket {
   });
 }
 
+function implementationEscalationPacket(completedStepIds: string[] = []): ContextPacket {
+  return packet({
+    outcome: "escalate",
+    summary: "Implementation found a repository contradiction.",
+    evidence: ["The supported API differs from the approved step."],
+    escalation: escalation(),
+    planReference,
+    implementationResult: {
+      completedStepIds,
+      changedArtifacts: [],
+      verificationEvidence: ["Implementation stopped before workspace changes."],
+    },
+  });
+}
+
+function reviewEscalationPacket(): ContextPacket {
+  return packet({
+    outcome: "escalate",
+    summary: "Review found a repository contradiction.",
+    evidence: ["The supported API differs from the approved step."],
+    escalation: escalation(),
+    planReference,
+    reviewFindings: [],
+  });
+}
+
+function unfinishedAttempt(kind: "implement" | "review", ordinal: number, status: "failed" | "interrupted") {
+  return {
+    ...completedAttempt(kind, ordinal, kind === "implement" ? implementationPacket([]) : reviewPacket([])),
+    status,
+    output: null,
+    error: `${status} target attempt`,
+  } satisfies StageAttempt;
+}
+
 function reviewPacket(
   findings: Array<{
     id: string;
@@ -281,9 +316,10 @@ describe("context assembler", () => {
       planReference,
       attempts: [
         completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"])),
+        completedAttempt("review", 2, reviewEscalationPacket()),
         completedAttempt(
           "resolve_escalation",
-          2,
+          3,
           packet({ planReference, decisions: ["Use the documented endpoint."], evidence: ["API contract"] }),
         ),
       ],
@@ -314,7 +350,7 @@ describe("context assembler", () => {
 
   test("first retry after escalation receives advice only until the target stage completes", () => {
     const attempts = [
-      completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"])),
+      completedAttempt("implement", 1, implementationEscalationPacket()),
       completedAttempt(
         "resolve_escalation",
         2,
@@ -343,6 +379,99 @@ describe("context assembler", () => {
     expect(later.context).toMatchObject({ resolutionAdvice: null });
   });
 
+  test("implementation resolution advice reaches only the resumed implementation and never leaks into review", () => {
+    const resolution = completedAttempt(
+      "resolve_escalation",
+      2,
+      packet({ planReference, decisions: ["Retain the approved plan."], evidence: ["Decision record"] }),
+    );
+    const beforeRetry = [completedAttempt("implement", 1, implementationEscalationPacket()), resolution];
+    const retry = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: beforeRetry,
+      escalation: null,
+    });
+    const review = assembleStageContext({
+      targetStage: "review",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        ...beforeRetry,
+        completedAttempt("implement", 3, implementationPacket(["validate-pending-invitation", "verify-invitation"])),
+      ],
+      escalation: null,
+    });
+
+    expect(retry.context).toMatchObject({ resolutionAdvice: { decisions: ["Retain the approved plan."] } });
+    expect(review.context).toMatchObject({ resolutionAdvice: null });
+  });
+
+  test("review resolution advice reaches only the resumed review and never leaks into implementation", () => {
+    const beforeRetry = [
+      completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"])),
+      completedAttempt("review", 2, reviewEscalationPacket()),
+      completedAttempt(
+        "resolve_escalation",
+        3,
+        packet({ planReference, decisions: ["Review the documented endpoint."], evidence: ["Decision record"] }),
+      ),
+    ];
+    const retry = assembleStageContext({
+      targetStage: "review",
+      approvedPlan: plan,
+      planReference,
+      attempts: beforeRetry,
+      escalation: null,
+    });
+    const implementation = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [...beforeRetry, completedAttempt("review", 4, reviewPacket([]))],
+      escalation: null,
+    });
+
+    expect(retry.context).toMatchObject({ resolutionAdvice: { decisions: ["Review the documented endpoint."] } });
+    expect(implementation.context).toMatchObject({ resolutionAdvice: null });
+  });
+
+  test("unrelated, failed, and interrupted stages neither receive nor consume pending advice", () => {
+    const beforeRetry = [
+      completedAttempt("implement", 1, implementationEscalationPacket()),
+      completedAttempt(
+        "resolve_escalation",
+        2,
+        packet({ planReference, decisions: ["Retry implementation only."], evidence: ["Decision record"] }),
+      ),
+    ];
+    const unrelated = assembleStageContext({
+      targetStage: "review",
+      approvedPlan: plan,
+      planReference,
+      attempts: beforeRetry,
+      escalation: null,
+    });
+    const pendingTarget = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        ...beforeRetry,
+        completedAttempt("review", 3, reviewPacket([])),
+        unfinishedAttempt("implement", 4, "failed"),
+        unfinishedAttempt("implement", 5, "interrupted"),
+      ],
+      escalation: null,
+    });
+
+    expect(unrelated.context).toMatchObject({ resolutionAdvice: null });
+    expect(pendingTarget.context).toMatchObject({ resolutionAdvice: { decisions: ["Retry implementation only."] } });
+    expect(unrelated.metrics.sourcePacketCount).toBeLessThanOrEqual(2);
+    expect(pendingTarget.metrics.sourcePacketCount).toBeLessThanOrEqual(3);
+  });
+
   test("repeated cycles keep source packets bounded with pending resolution advice", () => {
     const assembled = assembleStageContext({
       targetStage: "implement",
@@ -357,9 +486,10 @@ describe("context assembler", () => {
           4,
           reviewPacket([{ id: "verification-missing", planStepId: "verify-invitation", priority: "P2" }]),
         ),
+        completedAttempt("implement", 5, implementationEscalationPacket(["validate-pending-invitation"])),
         completedAttempt(
           "resolve_escalation",
-          5,
+          6,
           packet({ planReference, decisions: ["Use existing validation."], evidence: ["Repository evidence"] }),
         ),
       ],

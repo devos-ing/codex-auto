@@ -393,6 +393,7 @@ describe("orchestrator structured stage context", () => {
     createdDirectories.push(directory);
     const ledger = createLedger(join(directory, "runs.sqlite"));
     const implementationContexts: Array<Extract<StageContext, { targetStage: "implement" }>> = [];
+    const reviewContexts: Array<Extract<StageContext, { targetStage: "review" }>> = [];
     let implementationCalls = 0;
     let reviewCalls = 0;
     const executor: StageExecutor = {
@@ -405,6 +406,7 @@ describe("orchestrator structured stage context", () => {
           return implementationPacket(expectContext(request, "implement").planReference);
         }
         if (request.stage.kind === "review") {
+          reviewContexts.push(expectContext(request, "review"));
           reviewCalls += 1;
           return reviewCalls === 1 ? reviewPacket([{ id: "after-resolution", priority: "P1" }]) : reviewPacket();
         }
@@ -427,6 +429,7 @@ describe("orchestrator structured stage context", () => {
       evidence: ["The approved owner is supported."],
     });
     expect(implementationContexts[2]?.resolutionAdvice).toBeNull();
+    expect(reviewContexts[0]?.resolutionAdvice).toBeNull();
     expect(result.approvedPlan).toEqual(approvedPlan);
     ledger.close();
   });
