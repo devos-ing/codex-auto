@@ -217,6 +217,42 @@ describe("SQLite run ledger", () => {
     reopened.close();
   });
 
+  test("returns separately valid mismatched approved-plan fields for orchestration preflight", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-approved-plan-mismatch-"));
+    createdDirectories.push(directory);
+    const path = join(directory, "runs.sqlite");
+    const first = new SqliteRunLedger(path, { createId: () => "mismatched-plan-run" });
+    const run = first.createRun({
+      task: "detect a persisted plan mismatch",
+      repoPath: "/workspace/product",
+      autoApprove: false,
+    });
+    first.updateProgress(run.id, "awaiting_approval", 1, proposedPlanPacket);
+    first.approveRun(run.id);
+    first.close();
+
+    const database = new Database(path);
+    const mismatchedDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    database
+      .query<void, [string, string]>("UPDATE runs SET approved_plan_digest = ? WHERE id = ?")
+      .run(mismatchedDigest, run.id);
+    database.close();
+
+    const reopened = new SqliteRunLedger(path);
+    expect(reopened.getRun(run.id)).toMatchObject({
+      approvedPlan: proposedPlan,
+      approvedPlanReference: { version: 1, digest: mismatchedDigest },
+    });
+    reopened.close();
+
+    const malformed = new Database(path);
+    malformed.query<void, [string]>("UPDATE runs SET approved_plan_json = '{}' WHERE id = ?").run(run.id);
+    malformed.close();
+    const invalid = new SqliteRunLedger(path);
+    expect(() => invalid.getRun(run.id)).toThrow();
+    invalid.close();
+  });
+
   test("rejects manual approval without a valid latest proposed plan", async () => {
     const directory = await mkdtemp(join(tmpdir(), "codex-auto-invalid-approved-plan-"));
     createdDirectories.push(directory);

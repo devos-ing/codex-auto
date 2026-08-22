@@ -618,9 +618,6 @@ export class SqliteRunLedger implements RunLedger {
       digest: row.approvedPlanDigest,
       version: row.approvedPlanVersion,
     });
-    if (!samePlanReference(createPlanReference(plan), reference)) {
-      throw new Error(`Run ${id} has an approved-plan reference that does not match its plan.`);
-    }
     return { plan, reference };
   }
 

@@ -30,7 +30,7 @@ const planReference = {
 };
 
 const proposedPlan = {
-  version: 1,
+  version: 1 as const,
   goal: "Prevent duplicate pending invitations.",
   scope: ["Invitation creation path"],
   nonGoals: ["Redesign team membership"],
@@ -54,7 +54,7 @@ const implementationResult = {
 const finding = {
   id: "duplicate-invitation-check-missing",
   planStepId: "validate-pending-invitation",
-  priority: "P1",
+  priority: "P1" as const,
   summary: "The duplicate check is missing.",
   evidence: ["src/invitations.ts:12"],
   requiredChange: "Reject a duplicate pending invitation.",
@@ -399,7 +399,14 @@ describe("Codex stage executor", () => {
         concurrencySensitive: false,
         irreversibleChange: false,
       },
-      priorPackets: [],
+      stageContext: {
+        targetStage: "implement",
+        planReference,
+        approvedPlan: proposedPlan,
+        openStepIds: ["validate-pending-invitation"],
+        unresolvedFindings: [],
+        resolutionAdvice: null,
+      },
     });
 
     expect(requests[0]).toMatchObject({
@@ -463,7 +470,20 @@ describe("Codex stage executor", () => {
         concurrencySensitive: false,
         irreversibleChange: false,
       },
-      priorPackets: [],
+      stageContext: {
+        targetStage: "review",
+        planReference,
+        plan: {
+          version: proposedPlan.version,
+          goal: proposedPlan.goal,
+          scope: proposedPlan.scope,
+          nonGoals: proposedPlan.nonGoals,
+          constraints: proposedPlan.constraints,
+          steps: proposedPlan.steps,
+        },
+        implementation: implementationResult,
+        resolutionAdvice: null,
+      },
     });
 
     expect(packet.reviewFindings).toHaveLength(1);
@@ -520,31 +540,149 @@ describe("Codex stage executor", () => {
         concurrencySensitive: false,
         irreversibleChange: false,
       },
-      priorPackets: [
-        {
-          outcome: "completed",
-          summary: "Review found one blocking issue.",
-          decisions: [],
-          evidence: ["src/invitations.ts:12"],
-          openQuestions: [],
-          artifacts: [],
-          escalation: null,
-          planReference,
-          reviewFindings: [
-            {
-              id: "duplicate-invitation-check-missing",
-              planStepId: "validate-pending-invitation",
-              priority: "P2",
-              summary: "Duplicate invitations are possible.",
-              evidence: ["src/invitations.ts:12"],
-              requiredChange: "Reject duplicate pending invitations.",
-            },
-          ],
-        },
-      ],
+      stageContext: {
+        targetStage: "implement",
+        planReference,
+        approvedPlan: proposedPlan,
+        openStepIds: ["validate-pending-invitation"],
+        unresolvedFindings: [
+          {
+            id: "duplicate-invitation-check-missing",
+            planStepId: "validate-pending-invitation",
+            priority: "P2",
+            summary: "Duplicate invitations are possible.",
+            evidence: ["src/invitations.ts:12"],
+            requiredChange: "Reject duplicate pending invitations.",
+          },
+        ],
+        resolutionAdvice: null,
+      },
     });
 
     expect(requests[0]?.prompt).toContain("This is a revision implementation pass");
     expect(requests[0]?.prompt).toContain("Reject duplicate pending invitations.");
+  });
+
+  test("renders planning investigation context without an approved-plan section and requires plan output", async () => {
+    const requests: CodexProcessRequest[] = [];
+    const runner: CodexProcessRunner = {
+      run: async (request) => {
+        requests.push(request);
+        return { finalOutput: JSON.stringify({ ...completedPacket, proposedPlan }) };
+      },
+    };
+    const executor = new CodexStageExecutor(runner);
+
+    await executor.execute({
+      runId: "run-plan",
+      task: "plan team invitations",
+      repoPath: "/workspace/product",
+      stage: {
+        kind: "plan",
+        skill: "to-spec",
+        modelRole: "terra",
+        effort: "high",
+        access: "read-only",
+      },
+      classification: {
+        taskType: "feature",
+        scope: "local",
+        ambiguity: 1,
+        architectureRisk: 1,
+        needsRepoResearch: true,
+        securitySensitive: false,
+        concurrencySensitive: false,
+        irreversibleChange: false,
+      },
+      stageContext: {
+        targetStage: "plan",
+        investigation: {
+          summary: "The repository owns invitations.",
+          decisions: ["Use the invitation repository."],
+          evidence: ["src/invitations.ts:12"],
+          openQuestions: [],
+          artifacts: ["src/invitations.ts"],
+        },
+      },
+    });
+
+    expect(requests[0]?.prompt).toStartWith("Codex Auto structured stage execution v1.\n\nTask: plan team invitations");
+    expect(requests[0]?.prompt).not.toContain("Approved Plan Context:");
+    expect(requests[0]?.prompt).toContain('Incremental Context: {"summary":"The repository owns invitations."');
+    expect(JSON.parse(requests[0]?.outputSchemaJson ?? "{}")).toMatchObject({
+      required: expect.arrayContaining(["proposedPlan"]),
+    });
+  });
+
+  test("keeps the implementation prompt prefix stable while incremental context changes", async () => {
+    const requests: CodexProcessRequest[] = [];
+    const runner: CodexProcessRunner = {
+      run: async (request) => {
+        requests.push(request);
+        return {
+          finalOutput: JSON.stringify({
+            ...completedPacket,
+            planReference,
+            implementationResult,
+          }),
+        };
+      },
+    };
+    const executor = new CodexStageExecutor(runner);
+    const baseRequest = {
+      runId: "run-stable-prefix",
+      task: "add team invitations",
+      repoPath: "/workspace/product",
+      stage: {
+        kind: "implement" as const,
+        skill: "tdd",
+        modelRole: "terra" as const,
+        effort: "high" as const,
+        access: "workspace-write" as const,
+      },
+      classification: {
+        taskType: "feature" as const,
+        scope: "local" as const,
+        ambiguity: 1,
+        architectureRisk: 1,
+        needsRepoResearch: false,
+        securitySensitive: false,
+        concurrencySensitive: false,
+        irreversibleChange: false,
+      },
+    };
+
+    await executor.execute({
+      ...baseRequest,
+      stageContext: {
+        targetStage: "implement",
+        planReference,
+        approvedPlan: proposedPlan,
+        openStepIds: ["validate-pending-invitation"],
+        unresolvedFindings: [],
+        resolutionAdvice: null,
+      },
+    });
+    await executor.execute({
+      ...baseRequest,
+      stageContext: {
+        targetStage: "implement",
+        planReference,
+        approvedPlan: proposedPlan,
+        openStepIds: ["validate-pending-invitation"],
+        unresolvedFindings: [finding],
+        resolutionAdvice: null,
+      },
+    });
+
+    const marker = "Incremental Context:";
+    expect(requests[0]?.prompt.split(marker)[0]).toBe(requests[1]?.prompt.split(marker)[0]);
+    expect(requests[0]?.prompt).toContain(`Approved Plan Context: ${JSON.stringify(proposedPlan)}`);
+    expect(requests[1]?.prompt).toContain("duplicate-invitation-check-missing");
+    expect(requests[1]?.prompt).toContain("Implementation output must report cumulative completedStepIds");
+    expect(requests[1]?.prompt).not.toContain("Prior Context Packets");
+    expect(JSON.parse(requests[1]?.outputSchemaJson ?? "{}")).toMatchObject({
+      required: expect.arrayContaining(["planReference", "implementationResult"]),
+    });
   });
 });

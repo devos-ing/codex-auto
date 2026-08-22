@@ -6,10 +6,28 @@ import { AutoBenchmarkParticipant } from "../../src/app/auto-benchmark-participa
 import { RunEventRelay } from "../../src/app/run-event-relay.ts";
 import { Orchestrator, type StageExecutor } from "../../src/features/orchestration/orchestrator.ts";
 import { aggregateInterruptedMetrics } from "../../src/features/benchmark/metrics.ts";
+import { createPlanReference, type ApprovedPlan } from "../../src/features/context/approved-plan.ts";
 import { SqliteBenchmarkLedger } from "../../src/infrastructure/sqlite/sqlite-benchmark-ledger.ts";
 import { SqliteRunLedger } from "../../src/infrastructure/sqlite/sqlite-run-ledger.ts";
 
 const directories: string[] = [];
+const approvedPlan: ApprovedPlan = {
+  version: 1,
+  goal: "Complete the benchmark task.",
+  scope: ["Candidate worktree"],
+  nonGoals: [],
+  constraints: ["Preserve benchmark isolation"],
+  steps: [
+    {
+      id: "complete-task",
+      outcome: "The candidate task is complete.",
+      acceptanceCriteria: ["The benchmark acceptance command passes."],
+    },
+  ],
+  verificationCommands: ["check"],
+};
+const planReference = createPlanReference(approvedPlan);
+
 afterEach(async () => {
   await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
@@ -55,6 +73,18 @@ describe("AutoBenchmarkParticipant", () => {
           openQuestions: [],
           artifacts: [],
           escalation: null,
+          ...(request.stage.kind === "plan" ? { proposedPlan: approvedPlan } : {}),
+          ...(request.stage.kind === "implement"
+            ? {
+                planReference,
+                implementationResult: {
+                  completedStepIds: ["complete-task"],
+                  changedArtifacts: ["candidate.patch"],
+                  verificationEvidence: ["check: exit 0"],
+                },
+              }
+            : {}),
+          ...(request.stage.kind === "review" ? { planReference, reviewFindings: [] } : {}),
         };
       },
     };

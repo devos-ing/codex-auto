@@ -1,10 +1,26 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
-import { join } from "node:path";
 import { tmpdir } from "node:os";
-import type { ContextPacket } from "../../src/features/runs/run.ts";
+import { join } from "node:path";
+import {
+  PlanReferenceSchema,
+  createPlanReference,
+  type ApprovedPlan,
+} from "../../src/features/context/approved-plan.ts";
+import {
+  ContextAssembledEventPayloadSchema,
+  StageAttemptInputRecordSchema,
+  type StageContext,
+} from "../../src/features/context/stage-context.ts";
+import {
+  Orchestrator,
+  type StageExecutionRequest,
+  type StageExecutor,
+} from "../../src/features/orchestration/orchestrator.ts";
+import type { ContextPacket, Run } from "../../src/features/runs/run.ts";
+import type { TaskClassification } from "../../src/features/routing/classification.ts";
 import type { StageKind } from "../../src/features/routing/route-policy.ts";
-import { Orchestrator, type StageExecutor } from "../../src/features/orchestration/orchestrator.ts";
 import { SqliteRunLedger } from "../../src/infrastructure/sqlite/sqlite-run-ledger.ts";
 
 const createdDirectories: string[] = [];
@@ -13,291 +29,548 @@ afterEach(async () => {
   await Promise.all(createdDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
-function completedPacket(stage: StageKind): ContextPacket {
+const approvedPlan: ApprovedPlan = {
+  version: 1,
+  goal: "Ship a verified avatar field.",
+  scope: ["Avatar persistence"],
+  nonGoals: ["Redesign profiles"],
+  constraints: ["Preserve the CLI"],
+  steps: [
+    {
+      id: "persist-avatar",
+      outcome: "The avatar is persisted.",
+      acceptanceCriteria: ["The focused persistence test passes."],
+    },
+    {
+      id: "verify-avatar",
+      outcome: "The avatar flow is verified.",
+      acceptanceCriteria: ["The avatar integration test passes."],
+    },
+  ],
+  verificationCommands: ["bun test tests/avatar.test.ts"],
+};
+
+const planReference = createPlanReference(approvedPlan);
+const mismatchedPlanReference = {
+  version: 1 as const,
+  digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+};
+
+const localClassification: TaskClassification = {
+  taskType: "feature",
+  scope: "local",
+  ambiguity: 1,
+  architectureRisk: 1,
+  needsRepoResearch: false,
+  securitySensitive: false,
+  concurrencySensitive: false,
+  irreversibleChange: false,
+};
+
+function packet(overrides: Partial<ContextPacket> = {}): ContextPacket {
   return {
     outcome: "completed",
-    summary: `${stage} finished`,
+    summary: "Stage completed.",
     decisions: [],
-    evidence: [`${stage} evidence`],
+    evidence: [],
     openQuestions: [],
     artifacts: [],
     escalation: null,
+    ...overrides,
   };
 }
 
-function reviewPacket(priority: "P0" | "P1" | "P2" | "P3"): ContextPacket {
-  return {
-    ...completedPacket("review"),
-    reviewFindings: [
-      {
-        priority,
-        summary: `${priority} review finding`,
-        evidence: ["tests/review-target.test.ts:42"],
-        requiredChange: `Resolve the ${priority} finding.`,
-      },
-    ],
-  };
+function planPacket(overrides: Partial<ContextPacket> = {}): ContextPacket {
+  return packet({ summary: "Plan completed.", proposedPlan: approvedPlan, ...overrides });
 }
 
-describe("orchestrator", () => {
-  test("pauses before workspace writes and resumes after approval", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "codex-auto-orchestrator-"));
+function implementationPacket(reference = planReference, completedStepIds = approvedPlan.steps.map((step) => step.id)) {
+  return packet({
+    summary: "Implementation completed.",
+    planReference: reference,
+    implementationResult: {
+      completedStepIds,
+      changedArtifacts: ["src/avatar.ts"],
+      verificationEvidence: ["bun test tests/avatar.test.ts: exit 0"],
+    },
+  });
+}
+
+function reviewPacket(
+  findings: Array<{ id: string; priority: "P0" | "P1" | "P2" | "P3" }> = [],
+  reference = planReference,
+): ContextPacket {
+  return packet({
+    summary: findings.length === 0 ? "Review passed." : "Review found blocking issues.",
+    planReference: reference,
+    reviewFindings: findings.map((finding) => ({
+      id: finding.id,
+      planStepId: "verify-avatar",
+      priority: finding.priority,
+      summary: `${finding.id} summary`,
+      evidence: [`${finding.id} evidence`],
+      requiredChange: `${finding.id} required change`,
+    })),
+  });
+}
+
+function investigationPacket(summary = "Latest repository investigation."): ContextPacket {
+  return packet({
+    summary,
+    decisions: ["Use the profile repository."],
+    evidence: ["src/profile-repository.ts:12"],
+    openQuestions: ["Which error text is stable?"],
+    artifacts: ["src/profile-repository.ts"],
+  });
+}
+
+function escalationPacket(stage: StageKind): ContextPacket {
+  return packet({
+    outcome: "escalate",
+    summary: `${stage} found a contradiction.`,
+    evidence: ["Repository ownership contradicts the requested change."],
+    escalation: {
+      reason: "Repository contradiction",
+      evidence: ["Repository ownership contradicts the requested change."],
+      affectedPlanStep: "persist-avatar",
+      decisionRequired: "Choose the supported owner.",
+    },
+    ...(stage === "plan" ? { proposedPlan: approvedPlan } : {}),
+    ...(stage === "implement"
+      ? {
+          planReference,
+          implementationResult: {
+            completedStepIds: [],
+            changedArtifacts: [],
+            verificationEvidence: ["Repository contradiction stopped implementation."],
+          },
+        }
+      : {}),
+  });
+}
+
+function expectContext<T extends StageContext["targetStage"]>(
+  request: StageExecutionRequest,
+  targetStage: T,
+): Extract<StageContext, { targetStage: T }> {
+  expect(request.stageContext?.targetStage).toBe(targetStage);
+  return request.stageContext as Extract<StageContext, { targetStage: T }>;
+}
+
+function defaultOutput(request: StageExecutionRequest): ContextPacket {
+  switch (request.stage.kind) {
+    case "plan":
+      return planPacket();
+    case "implement":
+      return implementationPacket(expectContext(request, "implement").planReference);
+    case "review":
+      return reviewPacket([], expectContext(request, "review").planReference);
+    case "resolve_escalation":
+      return packet({
+        decisions: ["Continue within the approved plan."],
+        evidence: ["The approved owner is supported."],
+        planReference: expectContext(request, "resolve_escalation").planReference,
+      });
+    default:
+      return investigationPacket();
+  }
+}
+
+function createLedger(path: string): SqliteRunLedger {
+  return new SqliteRunLedger(path, {
+    clock: () => "2026-08-22T10:00:00.000Z",
+    createId: () => crypto.randomUUID(),
+  });
+}
+
+describe("orchestrator structured stage context", () => {
+  test("passes the latest investigation projection to planning and preserves manual approval across reopen", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-manual-context-"));
     createdDirectories.push(directory);
-    const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"), {
-      clock: () => "2026-08-20T10:00:00.000Z",
-      createId: () => crypto.randomUUID(),
-    });
-    const calls: StageKind[] = [];
+    const path = join(directory, "runs.sqlite");
+    const firstLedger = createLedger(path);
+    const contexts: StageContext[] = [];
     const executor: StageExecutor = {
-      classify: async () => ({
-        taskType: "feature",
-        scope: "local",
-        ambiguity: 2,
-        architectureRisk: 2,
-        needsRepoResearch: true,
-        securitySensitive: false,
-        concurrencySensitive: false,
-        irreversibleChange: false,
-      }),
+      classify: async () => ({ ...localClassification, needsRepoResearch: true }),
       execute: async (request) => {
-        calls.push(request.stage.kind);
-        return completedPacket(request.stage.kind);
+        if (request.stageContext !== null) contexts.push(request.stageContext);
+        return defaultOutput(request);
       },
     };
-    const orchestrator = new Orchestrator(ledger, executor, {
-      clock: () => "2026-08-20T10:00:00.000Z",
-      createOwnerToken: () => "owner-001",
-    });
-    const run = ledger.createRun({
+    const run = firstLedger.createRun({
       task: "add an avatar field",
       repoPath: "/workspace/product",
       autoApprove: false,
     });
+    const firstOrchestrator = new Orchestrator(firstLedger, executor, { createOwnerToken: () => "owner-manual-1" });
 
-    const paused = await orchestrator.process(run.id);
+    const paused = await firstOrchestrator.process(run.id);
 
     expect(paused.status).toBe("awaiting_approval");
-    expect(paused.currentStageIndex).toBe(2);
-    expect(calls).toEqual(["investigate", "plan"]);
+    expect(contexts).toContainEqual({
+      targetStage: "plan",
+      investigation: {
+        summary: "Latest repository investigation.",
+        decisions: ["Use the profile repository."],
+        evidence: ["src/profile-repository.ts:12"],
+        openQuestions: ["Which error text is stable?"],
+        artifacts: ["src/profile-repository.ts"],
+      },
+    });
+    firstLedger.approveRun(run.id);
+    const pinnedBeforeClose = PlanReferenceSchema.parse(firstLedger.getRun(run.id)?.approvedPlanReference);
+    firstLedger.close();
 
-    ledger.approveRun(run.id);
-    const completed = await orchestrator.process(run.id);
+    const reopened = createLedger(path);
+    const implementationContexts: StageContext[] = [];
+    const resumedExecutor: StageExecutor = {
+      ...executor,
+      execute: async (request) => {
+        if (request.stageContext !== null) implementationContexts.push(request.stageContext);
+        return defaultOutput(request);
+      },
+    };
+    const resumed = await new Orchestrator(reopened, resumedExecutor, {
+      createOwnerToken: () => "owner-manual-2",
+    }).process(run.id);
+
+    expect(resumed.status).toBe("completed");
+    expect(resumed.approvedPlanReference).toEqual(pinnedBeforeClose);
+    expect(implementationContexts[0]).toMatchObject({
+      targetStage: "implement",
+      approvedPlan,
+      planReference: pinnedBeforeClose,
+      openStepIds: ["persist-avatar", "verify-avatar"],
+    });
+    reopened.close();
+  });
+
+  test("pins an automatic plan before implementation and records compact context for every stage", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-auto-context-"));
+    createdDirectories.push(directory);
+    const ledger = createLedger(join(directory, "runs.sqlite"));
+    const calls: StageKind[] = [];
+    let runId = "";
+    const executor: StageExecutor = {
+      classify: async () => {
+        ledger.appendEvent({ runId, type: "codex.process", payload: JSON.stringify({ stage: "classify" }) });
+        return { ...localClassification, needsRepoResearch: true };
+      },
+      execute: async (request) => {
+        calls.push(request.stage.kind);
+        ledger.appendEvent({ runId, type: "codex.process", payload: JSON.stringify({ stage: request.stage.kind }) });
+        if (request.stage.kind === "implement") {
+          expect(ledger.getRun(runId)).toMatchObject({
+            implementationApproved: true,
+            approvedPlan,
+            approvedPlanReference: planReference,
+          });
+          expect(expectContext(request, "implement")).toMatchObject({
+            approvedPlan,
+            planReference,
+            openStepIds: ["persist-avatar", "verify-avatar"],
+          });
+        }
+        return defaultOutput(request);
+      },
+    };
+    const run = ledger.createRun({ task: "auto add avatar", repoPath: "/workspace/product", autoApprove: true });
+    runId = run.id;
+
+    const completed = await new Orchestrator(ledger, executor, { createOwnerToken: () => "owner-auto" }).process(
+      run.id,
+    );
 
     expect(completed.status).toBe("completed");
     expect(calls).toEqual(["investigate", "plan", "implement", "review"]);
-    expect(ledger.listStageAttempts(run.id).map((attempt) => attempt.kind)).toEqual(["classify", ...calls]);
+    const attempts = ledger.listStageAttempts(run.id);
+    const inputRecords = attempts.map((attempt) => StageAttemptInputRecordSchema.parse(JSON.parse(attempt.input)));
+    expect(inputRecords[0]).toEqual({
+      targetStage: "classify",
+      planReference: null,
+      context: { serializedBytes: 0, sourcePacketCount: 0, includedSections: [] },
+    });
+    expect(inputRecords[1]).toEqual({
+      targetStage: "investigate",
+      planReference: null,
+      context: { serializedBytes: 0, sourcePacketCount: 0, includedSections: [] },
+    });
+    expect(attempts.every((attempt) => !attempt.input.includes("auto add avatar"))).toBe(true);
+    const events = ledger.listEvents(run.id);
+    const assembledEvents = events.filter((event) => event.type === "context.assembled");
+    expect(assembledEvents).toHaveLength(attempts.length);
+    for (const event of assembledEvents) ContextAssembledEventPayloadSchema.parse(JSON.parse(event.payload));
+    for (const processEvent of events.filter((event) => event.type === "codex.process")) {
+      const stage = JSON.parse(processEvent.payload).stage;
+      expect(
+        events.some(
+          (event) =>
+            event.id < processEvent.id &&
+            event.type === "context.assembled" &&
+            ContextAssembledEventPayloadSchema.parse(JSON.parse(event.payload)).target_stage === stage,
+        ),
+      ).toBe(true);
+    }
     ledger.close();
   });
 
-  test("records a failed classifier attempt and failed run state", async () => {
+  test("uses only the latest blocking review and permits a third implementation pass", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-review-loop-"));
+    createdDirectories.push(directory);
+    const ledger = createLedger(join(directory, "runs.sqlite"));
+    const calls: StageKind[] = [];
+    const implementationContexts: Array<Extract<StageContext, { targetStage: "implement" }>> = [];
+    const reviewContexts: Array<Extract<StageContext, { targetStage: "review" }>> = [];
+    let reviewCalls = 0;
+    const executor: StageExecutor = {
+      classify: async () => localClassification,
+      execute: async (request) => {
+        calls.push(request.stage.kind);
+        if (request.stage.kind === "implement") {
+          implementationContexts.push(expectContext(request, "implement"));
+          return implementationPacket(expectContext(request, "implement").planReference);
+        }
+        if (request.stage.kind === "review") {
+          reviewContexts.push(expectContext(request, "review"));
+          reviewCalls += 1;
+          return reviewCalls === 1
+            ? reviewPacket([{ id: "first-blocker", priority: "P1" }])
+            : reviewCalls === 2
+              ? reviewPacket([{ id: "second-blocker", priority: "P2" }])
+              : reviewPacket();
+        }
+        return defaultOutput(request);
+      },
+    };
+    const run = ledger.createRun({ task: "loop through review", repoPath: "/workspace/product", autoApprove: true });
+
+    const completed = await new Orchestrator(ledger, executor, { createOwnerToken: () => "owner-loop" }).process(
+      run.id,
+    );
+
+    expect(completed.status).toBe("completed");
+    expect(calls).toEqual(["plan", "implement", "review", "implement", "review", "implement", "review"]);
+    expect(implementationContexts[1]?.unresolvedFindings.map((item) => item.id)).toEqual(["first-blocker"]);
+    expect(implementationContexts[2]?.unresolvedFindings.map((item) => item.id)).toEqual(["second-blocker"]);
+    expect(reviewContexts[0]?.implementation.completedStepIds).toEqual(["persist-avatar", "verify-avatar"]);
+    expect(reviewContexts[0]?.plan.steps[0]?.acceptanceCriteria).toEqual(["The focused persistence test passes."]);
+    ledger.close();
+  });
+
+  test.each(["investigate", "plan"] as const)(
+    "sends pre-approval %s escalation directly to a human",
+    async (targetStage) => {
+      const directory = await mkdtemp(join(tmpdir(), "codex-auto-preapproval-escalation-"));
+      createdDirectories.push(directory);
+      const ledger = createLedger(join(directory, "runs.sqlite"));
+      const calls: StageKind[] = [];
+      const executor: StageExecutor = {
+        classify: async () => ({ ...localClassification, needsRepoResearch: targetStage === "investigate" }),
+        execute: async (request) => {
+          calls.push(request.stage.kind);
+          return request.stage.kind === targetStage ? escalationPacket(targetStage) : defaultOutput(request);
+        },
+      };
+      const run = ledger.createRun({
+        task: "contradict before approval",
+        repoPath: "/workspace/product",
+        autoApprove: true,
+      });
+
+      const result = await new Orchestrator(ledger, executor, {
+        createOwnerToken: () => `owner-${targetStage}`,
+      }).process(run.id);
+
+      expect(result.status).toBe("needs_decision");
+      expect(calls).toEqual([targetStage]);
+      expect(ledger.listStageAttempts(run.id).some((attempt) => attempt.kind === "resolve_escalation")).toBe(false);
+      ledger.close();
+    },
+  );
+
+  test("uses resolution advice only for the directly resumed implementation attempt", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-resolution-advice-"));
+    createdDirectories.push(directory);
+    const ledger = createLedger(join(directory, "runs.sqlite"));
+    const implementationContexts: Array<Extract<StageContext, { targetStage: "implement" }>> = [];
+    let implementationCalls = 0;
+    let reviewCalls = 0;
+    const executor: StageExecutor = {
+      classify: async () => localClassification,
+      execute: async (request) => {
+        if (request.stage.kind === "implement") {
+          implementationContexts.push(expectContext(request, "implement"));
+          implementationCalls += 1;
+          if (implementationCalls === 1) return escalationPacket("implement");
+          return implementationPacket(expectContext(request, "implement").planReference);
+        }
+        if (request.stage.kind === "review") {
+          reviewCalls += 1;
+          return reviewCalls === 1 ? reviewPacket([{ id: "after-resolution", priority: "P1" }]) : reviewPacket();
+        }
+        return defaultOutput(request);
+      },
+    };
+    const run = ledger.createRun({
+      task: "resolve plan contradiction",
+      repoPath: "/workspace/product",
+      autoApprove: true,
+    });
+
+    const result = await new Orchestrator(ledger, executor, { createOwnerToken: () => "owner-resolution" }).process(
+      run.id,
+    );
+
+    expect(result.status).toBe("completed");
+    expect(implementationContexts[1]?.resolutionAdvice).toEqual({
+      decisions: ["Continue within the approved plan."],
+      evidence: ["The approved owner is supported."],
+    });
+    expect(implementationContexts[2]?.resolutionAdvice).toBeNull();
+    expect(result.approvedPlan).toEqual(approvedPlan);
+    ledger.close();
+  });
+
+  test("does not launch implementation when the approved plan is missing", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-plan-preflight-"));
+    createdDirectories.push(directory);
+    class PreflightLedger extends SqliteRunLedger {
+      exposeFailure = false;
+
+      override getRun(id: string): Run | null {
+        const run = super.getRun(id);
+        if (!this.exposeFailure || run === null) return run;
+        return { ...run, approvedPlan: null, approvedPlanReference: null };
+      }
+    }
+    const ledger = new PreflightLedger(join(directory, "runs.sqlite"), { createId: () => crypto.randomUUID() });
+    const calls: StageKind[] = [];
+    const executor: StageExecutor = {
+      classify: async () => localClassification,
+      execute: async (request) => {
+        calls.push(request.stage.kind);
+        return defaultOutput(request);
+      },
+    };
+    const run = ledger.createRun({
+      task: "manual plan preflight",
+      repoPath: "/workspace/product",
+      autoApprove: false,
+    });
+    const orchestrator = new Orchestrator(ledger, executor, { createOwnerToken: () => "owner-preflight" });
+    expect((await orchestrator.process(run.id)).status).toBe("awaiting_approval");
+    ledger.approveRun(run.id);
+    ledger.exposeFailure = true;
+
+    const result = await orchestrator.process(run.id);
+
+    expect(result.status).toBe("needs_decision");
+    expect(calls).toEqual(["plan"]);
+    expect(ledger.listEvents(run.id).at(-1)?.type).toBe("context.approved_plan_missing");
+    ledger.close();
+  });
+
+  test("reads a persisted plan digest mismatch and routes it to needs_decision", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-persisted-plan-mismatch-"));
+    createdDirectories.push(directory);
+    const path = join(directory, "runs.sqlite");
+    const first = createLedger(path);
+    const calls: StageKind[] = [];
+    const executor: StageExecutor = {
+      classify: async () => localClassification,
+      execute: async (request) => {
+        calls.push(request.stage.kind);
+        return defaultOutput(request);
+      },
+    };
+    const run = first.createRun({
+      task: "persisted plan mismatch",
+      repoPath: "/workspace/product",
+      autoApprove: false,
+    });
+    expect(
+      (await new Orchestrator(first, executor, { createOwnerToken: () => "owner-mismatch-1" }).process(run.id)).status,
+    ).toBe("awaiting_approval");
+    first.approveRun(run.id);
+    first.close();
+
+    const database = new Database(path);
+    database
+      .query<void, [string, string]>("UPDATE runs SET approved_plan_digest = ? WHERE id = ?")
+      .run(mismatchedPlanReference.digest, run.id);
+    database.close();
+    const reopened = createLedger(path);
+
+    const result = await new Orchestrator(reopened, executor, {
+      createOwnerToken: () => "owner-mismatch-2",
+    }).process(run.id);
+
+    expect(result.status).toBe("needs_decision");
+    expect(calls).toEqual(["plan"]);
+    expect(reopened.listEvents(run.id).at(-1)?.type).toBe("context.plan_mismatch");
+    reopened.close();
+  });
+
+  test.each(["implement", "review"] as const)("fails stale %s output without advancing", async (staleStage) => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-stale-result-"));
+    createdDirectories.push(directory);
+    const ledger = createLedger(join(directory, "runs.sqlite"));
+    const calls: StageKind[] = [];
+    const executor: StageExecutor = {
+      classify: async () => localClassification,
+      execute: async (request) => {
+        calls.push(request.stage.kind);
+        if (request.stage.kind === "implement") {
+          return implementationPacket(staleStage === "implement" ? mismatchedPlanReference : planReference);
+        }
+        if (request.stage.kind === "review") return reviewPacket([], mismatchedPlanReference);
+        return defaultOutput(request);
+      },
+    };
+    const run = ledger.createRun({
+      task: "reject stale stage output",
+      repoPath: "/workspace/product",
+      autoApprove: true,
+    });
+
+    const result = await new Orchestrator(ledger, executor, {
+      createOwnerToken: () => `owner-stale-${staleStage}`,
+    }).process(run.id);
+
+    expect(result.status).toBe("needs_decision");
+    expect(calls).toEqual(staleStage === "implement" ? ["plan", "implement"] : ["plan", "implement", "review"]);
+    expect(ledger.listStageAttempts(run.id).at(-1)).toMatchObject({ kind: staleStage, status: "failed" });
+    expect(ledger.listEvents(run.id).at(-1)?.type).toBe("context.stale_result");
+    expect(result.currentStageIndex).toBe(staleStage === "implement" ? 1 : 2);
+    ledger.close();
+  });
+
+  test("records a failed classifier attempt", async () => {
     const directory = await mkdtemp(join(tmpdir(), "codex-auto-classifier-failure-"));
     createdDirectories.push(directory);
-    const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"), {
-      clock: () => "2026-08-20T10:00:00.000Z",
-      createId: () => crypto.randomUUID(),
-    });
+    const ledger = createLedger(join(directory, "runs.sqlite"));
     const executor: StageExecutor = {
       classify: async () => {
         throw new Error("Classifier process failed.");
       },
-      execute: async (request) => completedPacket(request.stage.kind),
+      execute: async (request) => defaultOutput(request),
     };
-    const orchestrator = new Orchestrator(ledger, executor);
-    const run = ledger.createRun({
-      task: "classify this task",
-      repoPath: "/workspace/product",
-      autoApprove: false,
-    });
+    const run = ledger.createRun({ task: "classify this task", repoPath: "/workspace/product", autoApprove: false });
 
-    expect(orchestrator.process(run.id)).rejects.toThrow();
+    expect(new Orchestrator(ledger, executor).process(run.id)).rejects.toThrow();
     expect(ledger.getRun(run.id)?.status).toBe("failed");
     expect(ledger.listStageAttempts(run.id)).toMatchObject([{ kind: "classify", status: "failed" }]);
     ledger.close();
   });
 
-  test("routes a stage escalation to Sol and resumes the interrupted stage", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "codex-auto-escalation-"));
+  test("aborts a worker that loses its lease and fences late stage writes", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-context-fencing-"));
     createdDirectories.push(directory);
-    const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"), {
-      clock: () => "2026-08-20T10:00:00.000Z",
-      createId: () => crypto.randomUUID(),
-    });
-    const calls: StageKind[] = [];
-    let implementationCalls = 0;
-    const executor: StageExecutor = {
-      classify: async () => ({
-        taskType: "feature",
-        scope: "local",
-        ambiguity: 1,
-        architectureRisk: 1,
-        needsRepoResearch: false,
-        securitySensitive: false,
-        concurrencySensitive: false,
-        irreversibleChange: false,
-      }),
-      execute: async (request) => {
-        calls.push(request.stage.kind);
-        if (request.stage.kind === "implement") {
-          implementationCalls += 1;
-          if (implementationCalls === 1) {
-            return {
-              outcome: "escalate",
-              summary: "The plan conflicts with a repository invariant.",
-              decisions: [],
-              evidence: ["The write path has two owners."],
-              openQuestions: [],
-              artifacts: [],
-              escalation: {
-                reason: "Architectural contradiction",
-                evidence: ["The write path has two owners."],
-                affectedPlanStep: "Implement the write path",
-                decisionRequired: "Choose one owner.",
-              },
-            };
-          }
-        }
-        return completedPacket(request.stage.kind);
-      },
-    };
-    const orchestrator = new Orchestrator(ledger, executor, {
-      clock: () => "2026-08-20T10:00:00.000Z",
-      createOwnerToken: () => "owner-002",
-    });
-    const run = ledger.createRun({
-      task: "add an avatar field",
-      repoPath: "/workspace/product",
-      autoApprove: true,
-    });
-
-    const completed = await orchestrator.process(run.id);
-
-    expect(completed.status).toBe("completed");
-    expect(calls).toEqual(["plan", "implement", "resolve_escalation", "implement", "review"]);
-    const escalationAttempt = ledger.listStageAttempts(run.id).find((attempt) => attempt.kind === "resolve_escalation");
-    expect(escalationAttempt?.plan).toMatchObject({
-      modelRole: "sol",
-      effort: "high",
-      skill: "cto",
-    });
-    ledger.close();
-  });
-
-  test.each(["P0", "P1", "P2"] as const)(
-    "returns a %s review finding to implementation with durable bounded context",
-    async (priority) => {
-      const directory = await mkdtemp(join(tmpdir(), "codex-auto-review-revision-"));
-      createdDirectories.push(directory);
-      const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"), {
-        clock: () => "2026-08-20T10:00:00.000Z",
-        createId: () => crypto.randomUUID(),
-      });
-      const calls: StageKind[] = [];
-      let implementationCalls = 0;
-      let reviewCalls = 0;
-      let runId = "";
-      const executor: StageExecutor = {
-        classify: async () => ({
-          taskType: "bug",
-          scope: "local",
-          ambiguity: 1,
-          architectureRisk: 1,
-          needsRepoResearch: false,
-          securitySensitive: false,
-          concurrencySensitive: false,
-          irreversibleChange: false,
-        }),
-        execute: async (request) => {
-          calls.push(request.stage.kind);
-          if (request.stage.kind === "implement") {
-            implementationCalls += 1;
-            if (implementationCalls > 1) {
-              expect(ledger.getRun(runId)).toMatchObject({
-                status: "running",
-                currentStageIndex: 1,
-                latestPacket: { reviewFindings: [{ priority }] },
-              });
-              expect(request.priorPackets).toHaveLength(3);
-              expect(request.priorPackets.at(-1)).toMatchObject({
-                reviewFindings: [{ priority, requiredChange: `Resolve the ${priority} finding.` }],
-              });
-            }
-          }
-          if (request.stage.kind === "review") {
-            reviewCalls += 1;
-            return reviewCalls <= 2 ? reviewPacket(priority) : { ...completedPacket("review"), reviewFindings: [] };
-          }
-          return completedPacket(request.stage.kind);
-        },
-      };
-      const orchestrator = new Orchestrator(ledger, executor, {
-        clock: () => "2026-08-20T10:00:00.000Z",
-        createOwnerToken: () => `owner-${priority}`,
-      });
-      const run = ledger.createRun({
-        task: `resolve a ${priority} review finding`,
-        repoPath: "/workspace/product",
-        autoApprove: true,
-      });
-      runId = run.id;
-
-      const completed = await orchestrator.process(run.id);
-
-      expect(completed.status).toBe("completed");
-      expect(calls).toEqual(["plan", "implement", "review", "implement", "review", "implement", "review"]);
-      expect(ledger.listStageAttempts(run.id).map((attempt) => attempt.kind)).toEqual(["classify", ...calls]);
-      ledger.close();
-    },
-  );
-
-  test("does not revise a P3-only review", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "codex-auto-review-advisory-"));
-    createdDirectories.push(directory);
-    const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"), {
-      clock: () => "2026-08-20T10:00:00.000Z",
-      createId: () => crypto.randomUUID(),
-    });
-    const calls: StageKind[] = [];
-    const executor: StageExecutor = {
-      classify: async () => ({
-        taskType: "bug",
-        scope: "local",
-        ambiguity: 1,
-        architectureRisk: 1,
-        needsRepoResearch: false,
-        securitySensitive: false,
-        concurrencySensitive: false,
-        irreversibleChange: false,
-      }),
-      execute: async (request) => {
-        calls.push(request.stage.kind);
-        return request.stage.kind === "review" ? reviewPacket("P3") : completedPacket(request.stage.kind);
-      },
-    };
-    const orchestrator = new Orchestrator(ledger, executor, {
-      clock: () => "2026-08-20T10:00:00.000Z",
-      createOwnerToken: () => "owner-p3",
-    });
-    const run = ledger.createRun({
-      task: "keep an advisory review finding",
-      repoPath: "/workspace/product",
-      autoApprove: true,
-    });
-
-    const completed = await orchestrator.process(run.id);
-
-    expect(completed.status).toBe("completed");
-    expect(calls).toEqual(["plan", "implement", "review"]);
-    ledger.close();
-  });
-
-  test("aborts a worker that loses its lease and fences its late writes", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "codex-auto-fencing-"));
-    createdDirectories.push(directory);
-    let now = "2026-08-20T10:00:00.000Z";
+    let now = "2026-08-22T10:00:00.000Z";
     const ledger = new (class extends SqliteRunLedger {
       override renewClaim(id: string, _ownerToken: string, _leaseExpiresAt: string): boolean {
-        now = "2026-08-20T10:01:00.000Z";
-        super.claimRun(id, "owner-b", "2026-08-20T10:06:00.000Z");
+        now = "2026-08-22T10:01:00.000Z";
+        super.claimRun(id, "owner-b", "2026-08-22T10:06:00.000Z");
         return false;
       }
     })(join(directory, "runs.sqlite"), {
@@ -305,16 +578,7 @@ describe("orchestrator", () => {
       createId: () => crypto.randomUUID(),
     });
     const executor: StageExecutor = {
-      classify: async () => ({
-        taskType: "feature",
-        scope: "local",
-        ambiguity: 1,
-        architectureRisk: 1,
-        needsRepoResearch: false,
-        securitySensitive: false,
-        concurrencySensitive: false,
-        irreversibleChange: false,
-      }),
+      classify: async () => localClassification,
       execute: async (request, signal) => {
         if (request.stage.kind === "plan") {
           if (signal === undefined) throw new Error("A lease signal is required.");
@@ -322,23 +586,18 @@ describe("orchestrator", () => {
             signal.addEventListener("abort", () => reject(new Error("Lease lost.")), { once: true });
           });
         }
-        return completedPacket(request.stage.kind);
+        return defaultOutput(request);
       },
     };
+    const run = ledger.createRun({ task: "test lease fencing", repoPath: "/workspace/product", autoApprove: true });
     const orchestrator = new Orchestrator(ledger, executor, {
       clock: () => now,
       createOwnerToken: () => "owner-a",
       leaseDurationMs: 1,
       heartbeatIntervalMs: 5,
     });
-    const run = ledger.createRun({
-      task: "test lease fencing",
-      repoPath: "/workspace/product",
-      autoApprove: true,
-    });
 
     expect(orchestrator.process(run.id)).rejects.toThrow();
-
     expect(ledger.getRun(run.id)?.status).toBe("created");
     expect(ledger.listStageAttempts(run.id).at(-1)?.status).toBe("interrupted");
     ledger.close();

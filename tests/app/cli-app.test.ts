@@ -3,11 +3,27 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runCli, type Terminal } from "../../src/app/cli-app.ts";
+import type { ApprovedPlan } from "../../src/features/context/approved-plan.ts";
 import { Orchestrator, type StageExecutor } from "../../src/features/orchestration/orchestrator.ts";
 import type { StageKind } from "../../src/features/routing/route-policy.ts";
 import { SqliteRunLedger } from "../../src/infrastructure/sqlite/sqlite-run-ledger.ts";
 
 const createdDirectories: string[] = [];
+const approvedPlan: ApprovedPlan = {
+  version: 1,
+  goal: "Add an avatar field.",
+  scope: ["Profile avatar"],
+  nonGoals: [],
+  constraints: ["Preserve the CLI"],
+  steps: [
+    {
+      id: "add-avatar",
+      outcome: "Profiles expose an avatar field.",
+      acceptanceCriteria: ["The profile test passes."],
+    },
+  ],
+  verificationCommands: ["bun test tests/profile.test.ts"],
+};
 
 afterEach(async () => {
   await Promise.all(createdDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
@@ -59,6 +75,7 @@ describe("CLI application", () => {
           openQuestions: [],
           artifacts: [],
           escalation: null,
+          proposedPlan: approvedPlan,
         };
       },
     };
