@@ -82,6 +82,11 @@ export function stageMethodologyInstruction(request: StageExecutionRequest): str
       ? "No methodology skill is selected for this stage."
       : `Use the $${request.stage.skill} skill for this stage. Auto owns routing; the skill owns methodology.`,
   ];
+  if (request.stageContext !== null && request.stageContext.targetStage !== "plan") {
+    instructions.push(
+      "Copy this exact Pinned Plan Reference into planReference in the Context Packet. Do not compute or replace its digest.",
+    );
+  }
   if (request.stage.kind === "plan") {
     instructions.push(
       "Planning is output-only, and the read-only sandbox is expected. Synthesize the Proposed Plan and return it in the required Context Packet.",

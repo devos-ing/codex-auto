@@ -451,7 +451,7 @@ describe("Codex stage executor", () => {
     expect(events).toEqual(["run-001:thread.started"]);
   });
 
-  test("injects the selected skill and workspace access into implementation", async () => {
+  test("injects the selected skill, workspace access, and authoritative plan reference into implementation", async () => {
     const requests: CodexProcessRequest[] = [];
     const runner: CodexProcessRunner = {
       run: async (request) => {
@@ -511,6 +511,10 @@ describe("Codex stage executor", () => {
     });
     expect(requests[0]?.prompt).toContain("$tdd");
     expect(requests[0]?.prompt).toContain("Do not silently redesign");
+    expect(requests[0]?.prompt).toContain(`Pinned Plan Reference: ${JSON.stringify(planReference)}`);
+    expect(requests[0]?.prompt).toContain(
+      "Copy this exact Pinned Plan Reference into planReference in the Context Packet. Do not compute or replace its digest.",
+    );
   });
 
   test("requires structured findings from review stages", async () => {
@@ -703,6 +707,7 @@ describe("Codex stage executor", () => {
 
     expect(requests[0]?.prompt).toStartWith("Codex Auto structured stage execution v1.\n\nTask: plan team invitations");
     expect(requests[0]?.prompt).not.toContain("Approved Plan Context:");
+    expect(requests[0]?.prompt).not.toContain("Pinned Plan Reference:");
     expect(requests[0]?.prompt).toContain('Incremental Context: {"summary":"The repository owns invitations."');
     expect(requests[0]?.prompt).toContain("Planning is output-only, and the read-only sandbox is expected");
     expect(requests[0]?.prompt).toContain("Auto owns plan persistence and approval");

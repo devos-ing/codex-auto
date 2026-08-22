@@ -69,13 +69,18 @@ function packetSchemaFor(stage: StageKind): z.ZodType<ContextPacket> {
   }
 }
 
-function renderContext(context: StageContext | null): { plan: string | null; incremental: string } {
-  if (context === null) return { plan: null, incremental: "null" };
+function renderContext(context: StageContext | null): {
+  planReference: string | null;
+  plan: string | null;
+  incremental: string;
+} {
+  if (context === null) return { planReference: null, plan: null, incremental: "null" };
   switch (context.targetStage) {
     case "plan":
-      return { plan: null, incremental: JSON.stringify(context.investigation) };
+      return { planReference: null, plan: null, incremental: JSON.stringify(context.investigation) };
     case "implement":
       return {
+        planReference: JSON.stringify(context.planReference),
         plan: serializeApprovedPlan(context.approvedPlan),
         incremental: JSON.stringify({
           openStepIds: context.openStepIds,
@@ -85,6 +90,7 @@ function renderContext(context: StageContext | null): { plan: string | null; inc
       };
     case "review":
       return {
+        planReference: JSON.stringify(context.planReference),
         plan: JSON.stringify(context.plan),
         incremental: JSON.stringify({
           implementation: context.implementation,
@@ -93,6 +99,7 @@ function renderContext(context: StageContext | null): { plan: string | null; inc
       };
     case "resolve_escalation":
       return {
+        planReference: JSON.stringify(context.planReference),
         plan: serializeApprovedPlan(context.approvedPlan),
         incremental: JSON.stringify({
           affectedStepId: context.affectedStepId,
@@ -150,6 +157,7 @@ export class CodexStageExecutor implements StageExecutor {
     const prompt = [
       "Codex Auto structured stage execution v1.",
       `Task: ${value.task}`,
+      ...(context.planReference === null ? [] : [`Pinned Plan Reference: ${context.planReference}`]),
       ...(context.plan === null ? [] : [`Approved Plan Context: ${context.plan}`]),
       `Incremental Context: ${context.incremental}`,
       `Stage Instruction: Execute ${value.stage.kind}.`,
