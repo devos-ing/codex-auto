@@ -38,7 +38,7 @@ Task → classification packet → deterministic route → fresh stage processes
 
 Approval persists an immutable v1 plan and its canonical SHA-256 reference in the shared global SQLite ledger through migration v4. Implementation reports cumulative, monotonic `completedStepIds`; stage attempt input and `context.assembled` events persist only compact context metadata (plan reference, serialized bytes, source count, included sections, and target stage). The assembled projection remains in memory, while the approved plan remains on the run record.
 
-Implementation receives workspace-write access. Classification, discovery, planning, escalation advice, and review are read-only. Sol xhigh is not present in the automatic policy.
+Implementation receives workspace-write access. Classification, discovery, planning, escalation advice, and review are read-only. Planning is an output-only boundary: selected methodology informs the Proposed Plan, while Auto owns persistence and approval; the stage neither publishes issues nor treats unavailable writes, tracker effects, or immediate user confirmation as escalation evidence. Sol xhigh is not present in the automatic policy.
 
 ## Operational constraints
 

@@ -76,6 +76,38 @@ export const StageExecutionRequestSchema = z
 export type ClassificationRequest = z.infer<typeof ClassificationRequestSchema>;
 export type StageExecutionRequest = z.infer<typeof StageExecutionRequestSchema>;
 
+export function stageMethodologyInstruction(request: StageExecutionRequest): string {
+  const instructions = [
+    request.stage.skill === null
+      ? "No methodology skill is selected for this stage."
+      : `Use the $${request.stage.skill} skill for this stage. Auto owns routing; the skill owns methodology.`,
+  ];
+  if (request.stage.kind === "plan") {
+    instructions.push(
+      "Planning is output-only, and the read-only sandbox is expected. Synthesize the Proposed Plan and return it in the required Context Packet.",
+      "Auto owns plan persistence and approval. Do not publish specifications or issues or modify workspace files. Do not request issue-tracker integration or pause for user confirmation.",
+      "Do not escalate solely because workspace writes, issue publication, issue-tracker access, or immediate user confirmation are unavailable. Escalate only when repository evidence requires a decision about the proposed contract.",
+    );
+  }
+  if (request.stage.kind === "review") {
+    instructions.push(
+      "Report every review finding with a stable ID, priority P0, P1, P2, or P3, a nullable approved plan step ID, a concise summary, concrete evidence, and the required change. Return an empty reviewFindings array when the review is clean.",
+      "P0, P1, and P2 require another implementation pass. P3 is advisory and does not block completion.",
+    );
+  }
+  if (request.stage.kind === "implement") {
+    instructions.push(
+      "Implementation output must report cumulative completedStepIds including every step completed by prior implementation attempts, changed artifacts, and verification evidence.",
+    );
+    if (request.stageContext?.targetStage === "implement" && request.stageContext.unresolvedFindings.length > 0) {
+      instructions.push(
+        "This is a revision implementation pass. Resolve every blocking review finding in Incremental Context and provide verification evidence.",
+      );
+    }
+  }
+  return instructions.join("\n");
+}
+
 export type StageExecutor = {
   classify(request: ClassificationRequest, signal?: AbortSignal): Promise<TaskClassification>;
   execute(request: StageExecutionRequest, signal?: AbortSignal): Promise<ContextPacket>;

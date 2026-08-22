@@ -67,7 +67,7 @@ Manual approval and `--yes` use the same atomic pinning operation: parse the pro
 
 Every review-to-implementation transition stores the implementation stage index before starting the revision. `completedStepIds` are cumulative and monotonic, and the latest completed review alone determines which blocking findings remain unresolved. Resolution advice is provided only to the target stage's first resumed completed attempt. Review cycles have no numeric attempt cap.
 
-Prompts render in stable order: orchestration instruction, task, canonical plan or review projection, stage-specific incremental context, then stage instruction and selected skill. Attempt inputs stay compact while `context.assembled` records the assembled context metadata.
+Prompts render in stable order: orchestration instruction, task, canonical plan or review projection, stage-specific incremental context, then stage instruction and selected skill. Planning is explicitly output-only: read-only is expected, Auto persists and approves the Proposed Plan, and unavailable workspace writes, issue-tracker publication, or immediate user confirmation do not justify escalation. Attempt inputs stay compact while `context.assembled` records the assembled context metadata.
 
 ## Acceptance criteria
 

@@ -4,6 +4,7 @@ import type { StageContext } from "../../features/context/stage-context.ts";
 import {
   ClassificationRequestSchema,
   StageExecutionRequestSchema,
+  stageMethodologyInstruction,
   type ClassificationRequest,
   type StageExecutionRequest,
   type StageExecutor,
@@ -102,31 +103,6 @@ function renderContext(context: StageContext | null): { plan: string | null; inc
   }
 }
 
-function methodologyInstruction(request: StageExecutionRequest): string {
-  const instructions = [
-    request.stage.skill === null
-      ? "No methodology skill is selected for this stage."
-      : `Use the $${request.stage.skill} skill for this stage. Auto owns routing; the skill owns methodology.`,
-  ];
-  if (request.stage.kind === "review") {
-    instructions.push(
-      "Report every review finding with a stable ID, priority P0, P1, P2, or P3, a nullable approved plan step ID, a concise summary, concrete evidence, and the required change. Return an empty reviewFindings array when the review is clean.",
-      "P0, P1, and P2 require another implementation pass. P3 is advisory and does not block completion.",
-    );
-  }
-  if (request.stage.kind === "implement") {
-    instructions.push(
-      "Implementation output must report cumulative completedStepIds including every step completed by prior implementation attempts, changed artifacts, and verification evidence.",
-    );
-    if (request.stageContext?.targetStage === "implement" && request.stageContext.unresolvedFindings.length > 0) {
-      instructions.push(
-        "This is a revision implementation pass. Resolve every blocking review finding in Incremental Context and provide verification evidence.",
-      );
-    }
-  }
-  return instructions.join("\n");
-}
-
 export class CodexStageExecutor implements StageExecutor {
   readonly #runner: CodexProcessRunner;
   readonly #models: ModelConfig;
@@ -177,7 +153,7 @@ export class CodexStageExecutor implements StageExecutor {
       ...(context.plan === null ? [] : [`Approved Plan Context: ${context.plan}`]),
       `Incremental Context: ${context.incremental}`,
       `Stage Instruction: Execute ${value.stage.kind}.`,
-      methodologyInstruction(value),
+      stageMethodologyInstruction(value),
       "Do not silently redesign the approved contract. If repository evidence contradicts it, return an escalation packet with the evidence and decision required.",
       "Return only the required Context Packet.",
     ].join("\n\n");

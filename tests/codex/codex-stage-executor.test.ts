@@ -658,7 +658,7 @@ describe("Codex stage executor", () => {
     expect(requests[0]?.prompt).toContain("Reject duplicate pending invitations.");
   });
 
-  test("renders planning investigation context without an approved-plan section and requires plan output", async () => {
+  test("renders the complete output-only planning boundary", async () => {
     const requests: CodexProcessRequest[] = [];
     const runner: CodexProcessRunner = {
       run: async (request) => {
@@ -704,6 +704,14 @@ describe("Codex stage executor", () => {
     expect(requests[0]?.prompt).toStartWith("Codex Auto structured stage execution v1.\n\nTask: plan team invitations");
     expect(requests[0]?.prompt).not.toContain("Approved Plan Context:");
     expect(requests[0]?.prompt).toContain('Incremental Context: {"summary":"The repository owns invitations."');
+    expect(requests[0]?.prompt).toContain("Planning is output-only, and the read-only sandbox is expected");
+    expect(requests[0]?.prompt).toContain("Auto owns plan persistence and approval");
+    expect(requests[0]?.prompt).toContain("Do not publish specifications or issues");
+    expect(requests[0]?.prompt).toContain("Do not request issue-tracker integration");
+    expect(requests[0]?.prompt).toContain("pause for user confirmation");
+    expect(requests[0]?.prompt).toContain(
+      "Do not escalate solely because workspace writes, issue publication, issue-tracker access, or immediate user confirmation are unavailable",
+    );
     expect(JSON.parse(requests[0]?.outputSchemaJson ?? "{}")).toMatchObject({
       required: expect.arrayContaining(["proposedPlan"]),
     });
