@@ -13,13 +13,14 @@ Reliability is preferred over token efficiency, then speed, then maximum intelli
 - `codex-auto "task"` and `codex-auto run "task"` create and process a durable run.
 - A Luna-medium classifier reports task properties; it never directly selects a model.
 - Pure routing policy selects optional discovery stages, planning, implementation, review, and narrowly scoped escalation.
-- Each stage runs in a fresh `codex exec --json` process and returns a Zod-validated Context Packet.
+- Each stage runs in a fresh `codex exec --json` process and returns a Zod-validated Context Packet through a dedicated strict output schema. Pre-plan schemas advertise only common packet fields, and every advertised root property is required.
 - The plan stage returns a structured Proposed Plan; approval pins its immutable v1 canonical JSON snapshot and SHA-256 Plan Reference before workspace-write execution.
 - Implementation, review, and escalation receive strict target-specific Stage Context rather than transcripts or generic packet history.
 - Review returns structured P0-P3 findings. P0, P1, and P2 return the durable run to implementation; a clean or P3-only review completes normally.
 - The SQLite run ledger lives outside the target repository by default and supports status, approval, and resume.
 - `--explain` renders route receipts. `--dry-run` creates and displays a conservative plan without starting Codex.
 - `doctor` checks Bun, Codex CLI, CodeGraph, repository CodeGraph initialization, and Matt Pocock skills before use.
+- Real-task benchmark approval authorizes both Auto and Normal candidate writes. Quality evaluation runs only for comparable same-repetition pairs; skipped peers retain participant evidence and become invalid.
 - Source TypeScript may contain neither the `any` nor `unknown` type.
 
 ## Non-goals
@@ -80,3 +81,5 @@ Prompts render in stable order: orchestration instruction, task, canonical plan 
 - AC8: approval and resume preserve the immutable plan reference; missing, mismatched, and stale plan context becomes `needs_decision` before an unsafe stage runs.
 - AC9: stage prompts use the stable ordering and bounded target projection; no stage receives a transcript or generic packet history.
 - AC10: benchmark reports include Structured context bytes per stage and variant. Normal reporting `0` means no structured context was assembled, not that its prompt was empty.
+- AC11: every stage structured-output schema is strict and accepted by the Codex boundary; pre-plan schemas contain no plan, implementation, or review sibling fields.
+- AC12: benchmark approval reaches both candidate prompts, and an invalid or missing peer prevents evaluator spend for that repetition without discarding the ready participant's metrics, verification, or patch.

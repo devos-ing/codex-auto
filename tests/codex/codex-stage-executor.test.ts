@@ -6,6 +6,7 @@ import {
   EscalationResolutionContextPacketSchema,
   ImplementationContextPacketSchema,
   PlanContextPacketSchema,
+  PrePlanContextPacketSchema,
   ReviewContextPacketSchema,
 } from "../../src/features/runs/run.ts";
 import {
@@ -71,11 +72,67 @@ const completedPacket = {
   escalation: null,
 };
 
+const RootObjectJsonSchema = z
+  .object({
+    type: z.literal("object"),
+    properties: z.record(z.string(), z.object({}).passthrough()),
+    required: z.array(z.string()),
+  })
+  .passthrough();
+
 describe("Codex stage executor", () => {
   test("publishes a root-object schema for structured stage output", () => {
     const schema = z.toJSONSchema(ContextPacketSchema);
 
     expect(schema).toMatchObject({ type: "object" });
+  });
+
+  test("uses strict common-only output schemas for every pre-plan stage", async () => {
+    const requests: CodexProcessRequest[] = [];
+    const runner: CodexProcessRunner = {
+      run: async (request) => {
+        requests.push(request);
+        return { finalOutput: JSON.stringify(completedPacket) };
+      },
+    };
+    const executor = new CodexStageExecutor(runner);
+    const classification = {
+      taskType: "feature" as const,
+      scope: "local" as const,
+      ambiguity: 2,
+      architectureRisk: 2,
+      needsRepoResearch: true,
+      securitySensitive: false,
+      concurrencySensitive: false,
+      irreversibleChange: false,
+    };
+
+    for (const kind of ["grill", "investigate", "architecture"] as const) {
+      await executor.execute({
+        runId: `run-${kind}`,
+        task: "understand team invitations",
+        repoPath: "/workspace/product",
+        stage: {
+          kind,
+          skill: null,
+          modelRole: "terra",
+          effort: "high",
+          access: "read-only",
+        },
+        classification,
+        stageContext: null,
+      });
+    }
+
+    expect(requests).toHaveLength(3);
+    for (const request of requests) {
+      const schema = RootObjectJsonSchema.parse(JSON.parse(request.outputSchemaJson ?? "{}"));
+      expect([...schema.required].sort()).toEqual(Object.keys(schema.properties).sort());
+      expect(Object.keys(schema.properties)).not.toContain("proposedPlan");
+      expect(Object.keys(schema.properties)).not.toContain("planReference");
+      expect(Object.keys(schema.properties)).not.toContain("implementationResult");
+      expect(Object.keys(schema.properties)).not.toContain("reviewFindings");
+    }
   });
 
   test("keeps stored context packets without review findings compatible", () => {
@@ -159,6 +216,7 @@ describe("Codex stage executor", () => {
     const reviewPacket = { ...completedPacket, planReference, reviewFindings: [finding] };
     const resolutionPacket = { ...completedPacket, planReference };
 
+    expect(() => PrePlanContextPacketSchema.parse({ ...completedPacket, proposedPlan })).toThrow();
     expect(() => PlanContextPacketSchema.parse({ ...planPacket, implementationResult })).toThrow();
     expect(() =>
       ImplementationContextPacketSchema.parse({ ...implementationPacket, reviewFindings: [finding] }),
@@ -166,6 +224,7 @@ describe("Codex stage executor", () => {
     expect(() => ReviewContextPacketSchema.parse({ ...reviewPacket, proposedPlan })).toThrow();
     expect(() => EscalationResolutionContextPacketSchema.parse({ ...resolutionPacket, reviewFindings: [] })).toThrow();
 
+    expect(Object.keys(z.toJSONSchema(PrePlanContextPacketSchema).properties ?? {})).not.toContain("proposedPlan");
     expect(Object.keys(z.toJSONSchema(PlanContextPacketSchema).properties ?? {})).not.toContain("implementationResult");
     expect(Object.keys(z.toJSONSchema(ImplementationContextPacketSchema).properties ?? {})).not.toContain(
       "reviewFindings",
