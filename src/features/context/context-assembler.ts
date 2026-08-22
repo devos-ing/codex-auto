@@ -35,6 +35,7 @@ export const StageResultValidationInputSchema = z
     targetStage: DownstreamStageKindSchema,
     approvedPlan: ApprovedPlanSchema,
     planReference: PlanReferenceSchema,
+    attempts: z.array(StageAttemptSchema),
     packet: ContextPacketSchema,
   })
   .strict();
@@ -90,18 +91,44 @@ function assertPacketMatchesPlanReference(
   }
 }
 
+function assertCumulativeCompletedStepIds(completedStepIds: string[], priorCompletedStepIds: Set<string>): void {
+  const currentStepIds = new Set(completedStepIds);
+  for (const stepId of priorCompletedStepIds) {
+    if (!currentStepIds.has(stepId)) {
+      throw new Error(`Implementation result must include all previously completed plan steps: ${stepId}`);
+    }
+  }
+}
+
+function validateImplementationAttempts(
+  attempts: StageAttempt[],
+  stepIds: Set<string>,
+  planReference: z.infer<typeof PlanReferenceSchema>,
+): Set<string> {
+  const priorCompletedStepIds = new Set<string>();
+  const implementationAttempts = attempts
+    .filter((attempt) => isCompletedOutputAttempt(attempt) && attempt.kind === "implement")
+    .sort((left, right) => left.ordinal - right.ordinal);
+  for (const attempt of implementationAttempts) {
+    const packet = ImplementationContextPacketSchema.parse(attempt.output);
+    assertPacketMatchesPlanReference(packet, planReference);
+    assertCumulativeCompletedStepIds(packet.implementationResult.completedStepIds, priorCompletedStepIds);
+    for (const stepId of packet.implementationResult.completedStepIds) {
+      assertKnownStepId(stepIds, stepId);
+      priorCompletedStepIds.add(stepId);
+    }
+  }
+  return priorCompletedStepIds;
+}
+
 function validateStepReferences(
   attempts: StageAttempt[],
   stepIds: Set<string>,
   planReference: z.infer<typeof PlanReferenceSchema>,
 ): void {
+  validateImplementationAttempts(attempts, stepIds, planReference);
   for (const attempt of attempts) {
     if (!isCompletedOutputAttempt(attempt)) continue;
-    if (attempt.kind === "implement") {
-      const packet = ImplementationContextPacketSchema.parse(attempt.output);
-      assertPacketMatchesPlanReference(packet, planReference);
-      for (const stepId of packet.implementationResult.completedStepIds) assertKnownStepId(stepIds, stepId);
-    }
     if (attempt.kind === "review") {
       const packet = ReviewContextPacketSchema.parse(attempt.output);
       assertPacketMatchesPlanReference(packet, planReference);
@@ -183,6 +210,8 @@ export function validateStageResultAgainstPlan(input: StageResultValidationInput
   if (value.targetStage === "implement") {
     const packet = ImplementationContextPacketSchema.parse(value.packet);
     assertPacketMatchesPlanReference(packet, planReference);
+    const priorCompletedStepIds = validateImplementationAttempts(value.attempts, stepIds, planReference);
+    assertCumulativeCompletedStepIds(packet.implementationResult.completedStepIds, priorCompletedStepIds);
     for (const stepId of packet.implementationResult.completedStepIds) assertKnownStepId(stepIds, stepId);
     return;
   }

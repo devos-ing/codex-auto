@@ -108,6 +108,45 @@ function escalation(): Escalation {
 }
 
 describe("context assembler", () => {
+  test("cumulative implementation results keep every completed step closed", () => {
+    const assembled = assembleStageContext({
+      targetStage: "implement",
+      approvedPlan: plan,
+      planReference,
+      attempts: [
+        completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"])),
+        completedAttempt("implement", 2, implementationPacket(["validate-pending-invitation", "verify-invitation"])),
+      ],
+      escalation: null,
+    });
+
+    expect(assembled.context).toMatchObject({ openStepIds: [] });
+  });
+
+  test("rejects a later implementation result that omits a previously completed step", () => {
+    const earlierAttempt = completedAttempt("implement", 1, implementationPacket(["validate-pending-invitation"]));
+    const nonCumulativePacket = implementationPacket(["verify-invitation"]);
+
+    expect(() =>
+      validateStageResultAgainstPlan({
+        targetStage: "implement",
+        approvedPlan: plan,
+        planReference,
+        attempts: [earlierAttempt],
+        packet: nonCumulativePacket,
+      }),
+    ).toThrow("must include all previously completed plan steps");
+    expect(() =>
+      assembleStageContext({
+        targetStage: "implement",
+        approvedPlan: plan,
+        planReference,
+        attempts: [earlierAttempt, completedAttempt("implement", 2, nonCumulativePacket)],
+        escalation: null,
+      }),
+    ).toThrow("must include all previously completed plan steps");
+  });
+
   test("planning projects only the latest completed investigation", () => {
     const assembled = assemblePlanInputContext([
       completedAttempt("investigate", 1, packet({ summary: "old investigation", evidence: ["old"] })),
@@ -293,7 +332,10 @@ describe("context assembler", () => {
       targetStage: "implement",
       approvedPlan: plan,
       planReference,
-      attempts: [...attempts, completedAttempt("implement", 3, implementationPacket(["verify-invitation"]))],
+      attempts: [
+        ...attempts,
+        completedAttempt("implement", 3, implementationPacket(["validate-pending-invitation", "verify-invitation"])),
+      ],
       escalation: null,
     });
 
@@ -353,6 +395,7 @@ describe("context assembler", () => {
       targetStage: "implement",
       approvedPlan: plan,
       planReference,
+      attempts: [],
       packet: implementationPacket(["verify-invitation"]),
     });
     expect(() =>
@@ -360,6 +403,7 @@ describe("context assembler", () => {
         targetStage: "implement",
         approvedPlan: plan,
         planReference,
+        attempts: [],
         packet: implementationPacket(["outside-plan"]),
       }),
     ).toThrow("unrecognized approved plan step");
@@ -368,6 +412,7 @@ describe("context assembler", () => {
         targetStage: "review",
         approvedPlan: plan,
         planReference,
+        attempts: [],
         packet: reviewPacket([{ id: "invalid", planStepId: "outside-plan", priority: "P2" }]),
       }),
     ).toThrow("unrecognized approved plan step");
