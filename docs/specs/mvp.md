@@ -14,6 +14,8 @@ Reliability is preferred over token efficiency, then speed, then maximum intelli
 - A Luna-medium classifier reports task properties; it never directly selects a model.
 - Pure routing policy selects optional discovery stages, planning, implementation, review, and narrowly scoped escalation.
 - Each stage runs in a fresh `codex exec --json` process and returns a Zod-validated Context Packet.
+- The plan stage returns a structured Proposed Plan; approval pins its immutable v1 canonical JSON snapshot and SHA-256 Plan Reference before workspace-write execution.
+- Implementation, review, and escalation receive strict target-specific Stage Context rather than transcripts or generic packet history.
 - Review returns structured P0-P3 findings. P0, P1, and P2 return the durable run to implementation; a clean or P3-only review completes normally.
 - The SQLite run ledger lives outside the target repository by default and supports status, approval, and resume.
 - `--explain` renders route receipts. `--dry-run` creates and displays a conservative plan without starting Codex.
@@ -27,6 +29,7 @@ Reliability is preferred over token efficiency, then speed, then maximum intelli
 - Recursive in-process agents, distributed orchestration, remote state, UI, or plugin packaging.
 - Automatically selecting Sol xhigh. That route requires explicit human approval and is deferred.
 - A numeric per-stage retry limit. Repeated work remains visible and resumable.
+- Runtime isolation of globally discovered skills and plugins. It remains a separate optimization from structured context.
 - Creating commits, GitHub Issues, or modifying global Codex configuration.
 
 ## Public interfaces and test seams
@@ -57,9 +60,13 @@ The classifier returns task type, scope, ambiguity and architecture risk from 0â
 
 Runs move conditionally through `created`, active stages, `awaiting_approval`, `needs_decision`, `failed`, and `completed`. Planning pauses for approval unless `--yes` was supplied. `approve` and `resume` continue the same run from the ledger.
 
-Only one process may claim an active run at a time. A stale active claim is returned to a resumable state rather than silently starting a duplicate stage.
+Only one process may claim an active run at a time. A stale active claim is returned to a resumable state rather than silently starting a duplicate stage. The shared global SQLite migration v4 keeps legacy runs readable while adding the pinned plan fields.
 
-Every review-to-implementation transition stores the implementation stage index before starting the revision. SQLite retains every attempt, while stage input includes only the latest completed Context Packet for each stage kind. Review cycles have no numeric attempt cap.
+Manual approval and `--yes` use the same atomic pinning operation: parse the proposed plan, canonicalize it, persist the v1 snapshot and digest, and record approval. A run missing its plan, a stored plan/digest mismatch, or a stale result reference enters `needs_decision` with an explanatory event; no plan is reconstructed or mutated.
+
+Every review-to-implementation transition stores the implementation stage index before starting the revision. `completedStepIds` are cumulative and monotonic, and the latest completed review alone determines which blocking findings remain unresolved. Resolution advice is provided only to the target stage's first resumed completed attempt. Review cycles have no numeric attempt cap.
+
+Prompts render in stable order: orchestration instruction, task, canonical plan or review projection, stage-specific incremental context, then stage instruction and selected skill. Attempt inputs stay compact while `context.assembled` records the assembled context metadata.
 
 ## Acceptance criteria
 
@@ -70,3 +77,6 @@ Every review-to-implementation transition stores the implementation stage index 
 - AC5: `doctor` reports actionable install or initialization commands for missing dependencies.
 - AC6: lint, strict type checking, and tests pass, with source TypeScript banning both prohibited top types.
 - AC7: blocking review findings durably return to implementation with the findings in context; P3-only reviews complete, and repeated review cycles keep stage input bounded.
+- AC8: approval and resume preserve the immutable plan reference; missing, mismatched, and stale plan context becomes `needs_decision` before an unsafe stage runs.
+- AC9: stage prompts use the stable ordering and bounded target projection; no stage receives a transcript or generic packet history.
+- AC10: benchmark reports include Structured context bytes per stage and variant. Normal reporting `0` means no structured context was assembled, not that its prompt was empty.
