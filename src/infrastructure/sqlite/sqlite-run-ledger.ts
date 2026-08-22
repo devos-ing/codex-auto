@@ -547,6 +547,7 @@ export class SqliteRunLedger implements RunLedger {
     const current = this.#selectApprovalRun(id);
     if (current === null) return false;
     if (ownerToken !== null && current.ownerToken !== ownerToken) return false;
+    if (ownerToken !== null && current.status !== "running") return false;
 
     const canonicalPlan = serializeApprovedPlan(proposedPlan);
     const planReference = createPlanReference(proposedPlan);
@@ -558,7 +559,7 @@ export class SqliteRunLedger implements RunLedger {
           `
           UPDATE runs
           SET implementation_approved = 1, status = ?, updated_at = ?
-          WHERE id = ? AND (? IS NULL OR owner_token = ?)
+          WHERE id = ? AND (? IS NULL OR (owner_token = ? AND status = 'running'))
         `,
         )
         .run(status, this.#clock(), id, ownerToken, ownerToken);
@@ -576,7 +577,7 @@ export class SqliteRunLedger implements RunLedger {
           implementation_approved = 1,
           status = ?,
           updated_at = ?
-        WHERE id = ? AND (? IS NULL OR owner_token = ?)
+        WHERE id = ? AND (? IS NULL OR (owner_token = ? AND status = 'running'))
       `,
       )
       .run(

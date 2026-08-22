@@ -251,6 +251,7 @@ describe("SQLite run ledger", () => {
       autoApprove: true,
     });
     expect(ledger.claimRun(run.id, "owner-auto", "2026-08-20T10:05:00.000Z")).toBe(true);
+    expect(ledger.updateOwnedProgress(run.id, "owner-auto", "running", 1, proposedPlanPacket)).toBe(true);
     expect(ledger.pinOwnedApprovedPlan(run.id, "owner-lost", proposedPlan)).toBe(false);
     expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", proposedPlan)).toBe(true);
     const first = ledger.getRun(run.id);
@@ -261,6 +262,31 @@ describe("SQLite run ledger", () => {
       approvedPlan: first?.approvedPlan,
       approvedPlanReference: first?.approvedPlanReference,
     });
+    ledger.close();
+  });
+
+  test("does not pin an owned plan unless the run is actively running", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-owned-plan-status-"));
+    createdDirectories.push(directory);
+    const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"), { createId: () => "owned-plan-status-run" });
+    const run = ledger.createRun({
+      task: "add team invitations",
+      repoPath: "/workspace/product",
+      autoApprove: true,
+    });
+    expect(ledger.claimRun(run.id, "owner-auto", "2026-08-20T10:05:00.000Z")).toBe(true);
+
+    for (const status of ["created", "failed", "completed", "needs_decision"] as const) {
+      expect(ledger.updateOwnedProgress(run.id, "owner-auto", status, 1, null)).toBe(true);
+      expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", proposedPlan)).toBe(false);
+      expect(ledger.getRun(run.id)).toMatchObject({
+        status,
+        implementationApproved: false,
+        approvedPlan: null,
+        approvedPlanReference: null,
+      });
+      expect(ledger.listEvents(run.id)).not.toContainEqual(expect.objectContaining({ type: "plan.approved" }));
+    }
     ledger.close();
   });
 
