@@ -3,16 +3,44 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { Database } from "bun:sqlite";
+import type { ApprovedPlan } from "../../src/features/context/approved-plan.ts";
 import { SqliteRunLedger } from "../../src/infrastructure/sqlite/sqlite-run-ledger.ts";
 
 const createdDirectories: string[] = [];
+
+const proposedPlan: ApprovedPlan = {
+  version: 1,
+  goal: "Deliver durable team invitations.",
+  scope: ["Invitation creation", "Invitation acceptance"],
+  nonGoals: ["Role management"],
+  constraints: ["Preserve existing invitation links."],
+  steps: [
+    {
+      id: "invite-api",
+      outcome: "The service can create invitations.",
+      acceptanceCriteria: ["An invitation can be created for an email address."],
+    },
+  ],
+  verificationCommands: ["bun test tests/runs/sqlite-run-ledger.test.ts"],
+};
+
+const proposedPlanPacket = {
+  outcome: "completed" as const,
+  summary: "The invitation plan is ready for approval.",
+  decisions: [],
+  evidence: [],
+  openQuestions: [],
+  artifacts: [],
+  escalation: null,
+  proposedPlan,
+};
 
 afterEach(async () => {
   await Promise.all(createdDirectories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
 });
 
 describe("SQLite run ledger", () => {
-  test("migrates a v1 ledger and returns an ownerless running run to resumable state", async () => {
+  test("upgrades a legacy run despite a shared schema v3 marker and returns it to resumable state", async () => {
     const directory = await mkdtemp(join(tmpdir(), "codex-auto-v1-migration-"));
     createdDirectories.push(directory);
     const path = join(directory, "runs.sqlite");
@@ -20,6 +48,7 @@ describe("SQLite run ledger", () => {
     legacy.exec(`
       CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
       INSERT INTO schema_migrations VALUES (1, '2026-08-20T09:00:00.000Z');
+      INSERT INTO schema_migrations VALUES (3, '2026-08-20T09:00:00.000Z');
       CREATE TABLE runs (
         id TEXT PRIMARY KEY,
         task TEXT NOT NULL,
@@ -31,8 +60,6 @@ describe("SQLite run ledger", () => {
         classification_json TEXT,
         route_json TEXT,
         latest_packet_json TEXT,
-        owner_token TEXT,
-        lease_expires_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -81,6 +108,7 @@ describe("SQLite run ledger", () => {
     });
 
     expect(ledger.getRun("legacy-run")?.status).toBe("created");
+    expect(ledger.getRun("legacy-run")).toMatchObject({ approvedPlan: null, approvedPlanReference: null });
     expect(ledger.listStageAttempts("legacy-run")[0]?.status).toBe("interrupted");
     expect(ledger.claimRun("legacy-run", "owner-new", "2026-08-20T10:05:00.000Z")).toBe(true);
     expect(
@@ -98,6 +126,141 @@ describe("SQLite run ledger", () => {
         input: "{}",
       }),
     ).toBe("new-attempt");
+    ledger.close();
+
+    const migrated = new Database(path);
+    const migration = migrated
+      .query<{ version: number }, []>("SELECT MAX(version) AS version FROM schema_migrations")
+      .get();
+    const runColumns = migrated
+      .query<{ name: string }, []>("PRAGMA table_info(runs)")
+      .all()
+      .map((row) => row.name);
+    expect(migration?.version).toBe(4);
+    expect(runColumns).toEqual(
+      expect.arrayContaining([
+        "owner_token",
+        "lease_expires_at",
+        "approved_plan_json",
+        "approved_plan_digest",
+        "approved_plan_version",
+      ]),
+    );
+    migrated.close();
+  });
+
+  test("pins the same canonical plan for manual and owned automatic approval", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-plan-pinning-"));
+    createdDirectories.push(directory);
+    const path = join(directory, "runs.sqlite");
+    const ledger = new SqliteRunLedger(path, { createId: () => crypto.randomUUID() });
+    const manualRun = ledger.createRun({
+      task: "add team invitations",
+      repoPath: "/workspace/product",
+      autoApprove: false,
+    });
+    const automaticRun = ledger.createRun({
+      task: "add team invitations automatically",
+      repoPath: "/workspace/product",
+      autoApprove: true,
+    });
+
+    expect(automaticRun.implementationApproved).toBe(false);
+    ledger.updateProgress(manualRun.id, "awaiting_approval", 1, proposedPlanPacket);
+    ledger.approveRun(manualRun.id);
+    expect(ledger.claimRun(automaticRun.id, "owner-auto", "2026-08-20T10:05:00.000Z")).toBe(true);
+    ledger.updateOwnedProgress(automaticRun.id, "owner-auto", "running", 1, proposedPlanPacket);
+    expect(ledger.pinOwnedApprovedPlan(automaticRun.id, "owner-auto", proposedPlan)).toBe(true);
+
+    const manual = ledger.getRun(manualRun.id);
+    const automatic = ledger.getRun(automaticRun.id);
+    expect(manual).toMatchObject({
+      status: "created",
+      implementationApproved: true,
+      approvedPlan: proposedPlan,
+    });
+    expect(automatic).toMatchObject({
+      status: "running",
+      implementationApproved: true,
+      approvedPlan: proposedPlan,
+    });
+    expect(manual?.approvedPlan).toEqual(automatic?.approvedPlan);
+    expect(manual?.approvedPlanReference).toEqual(automatic?.approvedPlanReference);
+    const approvalEvent = ledger.listEvents(manualRun.id).find((event) => event.type === "plan.approved");
+    expect(approvalEvent).toMatchObject({
+      type: "plan.approved",
+      payload: JSON.stringify(manual?.approvedPlanReference),
+    });
+    ledger.close();
+  });
+
+  test("preserves an approved plan and its reference after reopening", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-approved-plan-reopen-"));
+    createdDirectories.push(directory);
+    const path = join(directory, "runs.sqlite");
+    const first = new SqliteRunLedger(path, { createId: () => "approved-plan-run" });
+    const run = first.createRun({
+      task: "add team invitations",
+      repoPath: "/workspace/product",
+      autoApprove: false,
+    });
+    first.updateProgress(run.id, "awaiting_approval", 1, proposedPlanPacket);
+    first.approveRun(run.id);
+    const expected = first.getRun(run.id);
+    first.close();
+
+    const reopened = new SqliteRunLedger(path);
+    expect(reopened.getRun(run.id)).toMatchObject({
+      approvedPlan: expected?.approvedPlan,
+      approvedPlanReference: expected?.approvedPlanReference,
+    });
+    reopened.close();
+  });
+
+  test("rejects manual approval without a valid latest proposed plan", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-invalid-approved-plan-"));
+    createdDirectories.push(directory);
+    const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"), { createId: () => "invalid-plan-run" });
+    const run = ledger.createRun({
+      task: "add team invitations",
+      repoPath: "/workspace/product",
+      autoApprove: false,
+    });
+    ledger.updateProgress(run.id, "awaiting_approval", 1, {
+      outcome: "completed",
+      summary: "Planning finished without a plan.",
+      decisions: [],
+      evidence: [],
+      openQuestions: [],
+      artifacts: [],
+      escalation: null,
+    });
+
+    expect(() => ledger.approveRun(run.id)).toThrow("valid proposed plan");
+    expect(ledger.getRun(run.id)).toMatchObject({ implementationApproved: false, approvedPlan: null });
+    ledger.close();
+  });
+
+  test("does not overwrite an immutable approved plan", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "codex-auto-immutable-approved-plan-"));
+    createdDirectories.push(directory);
+    const ledger = new SqliteRunLedger(join(directory, "runs.sqlite"), { createId: () => "immutable-plan-run" });
+    const run = ledger.createRun({
+      task: "add team invitations",
+      repoPath: "/workspace/product",
+      autoApprove: true,
+    });
+    expect(ledger.claimRun(run.id, "owner-auto", "2026-08-20T10:05:00.000Z")).toBe(true);
+    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-lost", proposedPlan)).toBe(false);
+    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", proposedPlan)).toBe(true);
+    const first = ledger.getRun(run.id);
+    const replacementPlan: ApprovedPlan = { ...proposedPlan, goal: "Replace the invitation plan." };
+
+    expect(ledger.pinOwnedApprovedPlan(run.id, "owner-auto", replacementPlan)).toBe(false);
+    expect(ledger.getRun(run.id)).toMatchObject({
+      approvedPlan: first?.approvedPlan,
+      approvedPlanReference: first?.approvedPlanReference,
+    });
     ledger.close();
   });
 

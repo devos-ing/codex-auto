@@ -7,6 +7,7 @@ import {
   BeginStageSchema,
   ContextPacketSchema,
   CreateRunSchema,
+  PlanContextPacketSchema,
   RunSchema,
   RunEventSchema,
   StageAttemptSchema,
@@ -20,6 +21,15 @@ import {
   type StageAttempt,
 } from "../../features/runs/run.ts";
 import type { RunLedger } from "../../features/runs/run-ledger.ts";
+import {
+  ApprovedPlanSchema,
+  PlanReferenceSchema,
+  createPlanReference,
+  samePlanReference,
+  serializeApprovedPlan,
+  type ApprovedPlan,
+  type PlanReference,
+} from "../../features/context/approved-plan.ts";
 import { TaskClassificationSchema, type TaskClassification } from "../../features/routing/classification.ts";
 import { RoutePlanSchema, type RoutePlan } from "../../features/routing/route-policy.ts";
 
@@ -31,6 +41,9 @@ const RunRowSchema = z.object({
   currentStageIndex: z.number(),
   autoApprove: z.number(),
   implementationApproved: z.number(),
+  approvedPlanJson: z.string().nullable(),
+  approvedPlanDigest: z.string().nullable(),
+  approvedPlanVersion: z.number().nullable(),
   classificationJson: z.string().nullable(),
   routeJson: z.string().nullable(),
   latestPacketJson: z.string().nullable(),
@@ -72,12 +85,23 @@ const RunEventRowSchema = z.object({
 });
 
 const TableColumnRowSchema = z.object({ name: z.string() });
-const MigrationVersionRowSchema = z.object({ version: z.number() });
+const MigrationRowSchema = z.object({ version: z.number() });
+
+const ApprovalRunRowSchema = z.object({
+  status: z.string(),
+  latestPacketJson: z.string().nullable(),
+  ownerToken: z.string().nullable(),
+  approvedPlanJson: z.string().nullable(),
+  approvedPlanDigest: z.string().nullable(),
+  approvedPlanVersion: z.number().nullable(),
+});
 
 type RunRow = z.infer<typeof RunRowSchema>;
 type ClaimRow = z.infer<typeof ClaimRowSchema>;
 type StageAttemptRow = z.infer<typeof StageAttemptRowSchema>;
 type RunEventRow = z.infer<typeof RunEventRowSchema>;
+type ApprovalRunRow = z.infer<typeof ApprovalRunRowSchema>;
+type ApprovedPlanColumns = Pick<RunRow, "approvedPlanJson" | "approvedPlanDigest" | "approvedPlanVersion">;
 
 const RUN_COLUMNS = `
   id,
@@ -87,6 +111,9 @@ const RUN_COLUMNS = `
   current_stage_index AS currentStageIndex,
   auto_approve AS autoApprove,
   implementation_approved AS implementationApproved,
+  approved_plan_json AS approvedPlanJson,
+  approved_plan_digest AS approvedPlanDigest,
+  approved_plan_version AS approvedPlanVersion,
   classification_json AS classificationJson,
   route_json AS routeJson,
   latest_packet_json AS latestPacketJson,
@@ -131,6 +158,9 @@ export class SqliteRunLedger implements RunLedger {
         current_stage_index INTEGER NOT NULL DEFAULT 0,
         auto_approve INTEGER NOT NULL DEFAULT 0,
         implementation_approved INTEGER NOT NULL DEFAULT 0,
+        approved_plan_json TEXT,
+        approved_plan_digest TEXT,
+        approved_plan_version INTEGER,
         classification_json TEXT,
         route_json TEXT,
         latest_packet_json TEXT,
@@ -170,22 +200,23 @@ export class SqliteRunLedger implements RunLedger {
       VALUES (1, CURRENT_TIMESTAMP);
     `);
 
-    const versionRow = this.#database
-      .query<z.infer<typeof MigrationVersionRowSchema>, []>(
-        `
-        SELECT COALESCE(MAX(version), 0) AS version FROM schema_migrations
-      `,
-      )
-      .get();
-    const version = MigrationVersionRowSchema.parse(versionRow).version;
-    if (version >= 2) return;
-
-    const columns = this.#database
-      .query<z.infer<typeof TableColumnRowSchema>, []>("PRAGMA table_info(stage_attempts)")
-      .all()
-      .map((row) => TableColumnRowSchema.parse(row).name);
+    const v2Applied = this.#hasMigration(2);
     const migrateV2 = this.#database.transaction(() => {
-      if (!columns.includes("owner_token")) {
+      const runColumns = this.#tableColumns("runs");
+      const stageAttemptColumns = this.#tableColumns("stage_attempts");
+      const requiresV2 =
+        !v2Applied ||
+        !runColumns.includes("owner_token") ||
+        !runColumns.includes("lease_expires_at") ||
+        !stageAttemptColumns.includes("owner_token");
+      if (!requiresV2) return;
+      if (!runColumns.includes("owner_token")) {
+        this.#database.exec("ALTER TABLE runs ADD COLUMN owner_token TEXT");
+      }
+      if (!runColumns.includes("lease_expires_at")) {
+        this.#database.exec("ALTER TABLE runs ADD COLUMN lease_expires_at TEXT");
+      }
+      if (!stageAttemptColumns.includes("owner_token")) {
         this.#database.exec("ALTER TABLE stage_attempts ADD COLUMN owner_token TEXT");
       }
       const now = this.#clock();
@@ -229,12 +260,54 @@ export class SqliteRunLedger implements RunLedger {
       this.#database
         .query<void, [string]>(
           `
-          INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)
+          INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (2, ?)
         `,
         )
         .run(now);
     });
     migrateV2.immediate();
+
+    const v4Applied = this.#hasMigration(4);
+    const migrateV4 = this.#database.transaction(() => {
+      const runColumns = this.#tableColumns("runs");
+      const requiresV4 =
+        !v4Applied ||
+        !runColumns.includes("approved_plan_json") ||
+        !runColumns.includes("approved_plan_digest") ||
+        !runColumns.includes("approved_plan_version");
+      if (!requiresV4) return;
+      if (!runColumns.includes("approved_plan_json")) {
+        this.#database.exec("ALTER TABLE runs ADD COLUMN approved_plan_json TEXT");
+      }
+      if (!runColumns.includes("approved_plan_digest")) {
+        this.#database.exec("ALTER TABLE runs ADD COLUMN approved_plan_digest TEXT");
+      }
+      if (!runColumns.includes("approved_plan_version")) {
+        this.#database.exec("ALTER TABLE runs ADD COLUMN approved_plan_version INTEGER");
+      }
+      this.#database
+        .query<void, [string]>(
+          `
+          INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (4, ?)
+        `,
+        )
+        .run(this.#clock());
+    });
+    migrateV4.immediate();
+  }
+
+  #tableColumns(table: "runs" | "stage_attempts"): string[] {
+    return this.#database
+      .query<z.infer<typeof TableColumnRowSchema>, []>(`PRAGMA table_info(${table})`)
+      .all()
+      .map((row) => TableColumnRowSchema.parse(row).name);
+  }
+
+  #hasMigration(version: number): boolean {
+    const row = this.#database
+      .query<z.infer<typeof MigrationRowSchema>, [number]>("SELECT version FROM schema_migrations WHERE version = ?")
+      .get(version);
+    return row !== null && MigrationRowSchema.parse(row).version === version;
   }
 
   createRun(input: CreateRun): Run {
@@ -250,13 +323,15 @@ export class SqliteRunLedger implements RunLedger {
         VALUES (?, ?, ?, 'created', ?, ?, ?, ?)
       `,
       )
-      .run(id, value.task, value.repoPath, value.autoApprove ? 1 : 0, value.autoApprove ? 1 : 0, now, now);
+      .run(id, value.task, value.repoPath, value.autoApprove ? 1 : 0, 0, now, now);
     return RunSchema.parse({
       id,
       ...value,
       status: "created",
       currentStageIndex: 0,
-      implementationApproved: value.autoApprove,
+      implementationApproved: false,
+      approvedPlan: null,
+      approvedPlanReference: null,
       classification: null,
       route: null,
       latestPacket: null,
@@ -295,6 +370,7 @@ export class SqliteRunLedger implements RunLedger {
 
   #decodeRunRow(row: RunRow): Run {
     const value = RunRowSchema.parse(row);
+    const plan = this.#decodeApprovedPlan(value);
     return RunSchema.parse({
       id: value.id,
       task: value.task,
@@ -303,6 +379,7 @@ export class SqliteRunLedger implements RunLedger {
       currentStageIndex: value.currentStageIndex,
       autoApprove: value.autoApprove === 1,
       implementationApproved: value.implementationApproved === 1,
+      ...plan,
       classification:
         value.classificationJson === null ? null : TaskClassificationSchema.parse(JSON.parse(value.classificationJson)),
       route: value.routeJson === null ? null : RoutePlanSchema.parse(JSON.parse(value.routeJson)),
@@ -311,6 +388,16 @@ export class SqliteRunLedger implements RunLedger {
       createdAt: value.createdAt,
       updatedAt: value.updatedAt,
     });
+  }
+
+  #decodeApprovedPlan(value: RunRow): {
+    approvedPlan: ApprovedPlan | null;
+    approvedPlanReference: PlanReference | null;
+  } {
+    const pinnedPlan = this.#readPinnedPlan(value.id, value);
+    return pinnedPlan === null
+      ? { approvedPlan: null, approvedPlanReference: null }
+      : { approvedPlan: pinnedPlan.plan, approvedPlanReference: pinnedPlan.reference };
   }
 
   saveClassificationAndRoute(id: string, classification: TaskClassification, route: RoutePlan): void {
@@ -404,21 +491,136 @@ export class SqliteRunLedger implements RunLedger {
   }
 
   approveRun(id: string): void {
-    const run = this.getRun(id);
-    if (run === null) throw new Error(`Run not found: ${id}`);
-    if (run.status !== "awaiting_approval") {
-      throw new Error(`Run ${id} is not awaiting approval.`);
-    }
-    const result = this.#database
-      .query<void, [string, string]>(
+    const approve = this.#database.transaction(() => {
+      const run = this.#selectApprovalRun(id);
+      if (run === null) throw new Error(`Run not found: ${id}`);
+      if (run.status !== "awaiting_approval") {
+        throw new Error(`Run ${id} is not awaiting approval.`);
+      }
+      if (run.latestPacketJson === null) {
+        throw new Error(`Run ${id} has no valid proposed plan to approve.`);
+      }
+      let proposedPlan: ApprovedPlan;
+      try {
+        proposedPlan = PlanContextPacketSchema.parse(JSON.parse(run.latestPacketJson)).proposedPlan;
+      } catch {
+        throw new Error(`Run ${id} has no valid proposed plan to approve.`);
+      }
+      if (!this.#pinApprovedPlan(id, null, proposedPlan, "created")) {
+        throw new Error(`Run ${id} already has a different approved plan.`);
+      }
+    });
+    approve.immediate();
+  }
+
+  pinOwnedApprovedPlan(id: string, ownerToken: string, proposedPlan: ApprovedPlan): boolean {
+    const plan = ApprovedPlanSchema.parse(proposedPlan);
+    const pin = this.#database.transaction(() => this.#pinApprovedPlan(id, ownerToken, plan, "running"));
+    return pin.immediate();
+  }
+
+  #selectApprovalRun(id: string): ApprovalRunRow | null {
+    const row = this.#database
+      .query<ApprovalRunRow, [string]>(
         `
-        UPDATE runs
-        SET implementation_approved = 1, status = 'created', updated_at = ?
+        SELECT
+          status,
+          latest_packet_json AS latestPacketJson,
+          owner_token AS ownerToken,
+          approved_plan_json AS approvedPlanJson,
+          approved_plan_digest AS approvedPlanDigest,
+          approved_plan_version AS approvedPlanVersion
+        FROM runs
         WHERE id = ?
       `,
       )
-      .run(this.#clock(), id);
-    if (result.changes !== 1) throw new Error(`Run not found: ${id}`);
+      .get(id);
+    return row === null ? null : ApprovalRunRowSchema.parse(row);
+  }
+
+  #pinApprovedPlan(
+    id: string,
+    ownerToken: string | null,
+    proposedPlan: ApprovedPlan,
+    status: "created" | "running",
+  ): boolean {
+    const current = this.#selectApprovalRun(id);
+    if (current === null) return false;
+    if (ownerToken !== null && current.ownerToken !== ownerToken) return false;
+
+    const canonicalPlan = serializeApprovedPlan(proposedPlan);
+    const planReference = createPlanReference(proposedPlan);
+    const existingReference = this.#storedPlanReference(id, current);
+    if (existingReference !== null) {
+      if (!samePlanReference(existingReference, planReference)) return false;
+      const existingResult = this.#database
+        .query<void, [string, string, string, string | null, string | null]>(
+          `
+          UPDATE runs
+          SET implementation_approved = 1, status = ?, updated_at = ?
+          WHERE id = ? AND (? IS NULL OR owner_token = ?)
+        `,
+        )
+        .run(status, this.#clock(), id, ownerToken, ownerToken);
+      return existingResult.changes === 1;
+    }
+
+    const result = this.#database
+      .query<void, [string, string, number, string, string, string, string | null, string | null]>(
+        `
+        UPDATE runs
+        SET
+          approved_plan_json = ?,
+          approved_plan_digest = ?,
+          approved_plan_version = ?,
+          implementation_approved = 1,
+          status = ?,
+          updated_at = ?
+        WHERE id = ? AND (? IS NULL OR owner_token = ?)
+      `,
+      )
+      .run(
+        canonicalPlan,
+        planReference.digest,
+        planReference.version,
+        status,
+        this.#clock(),
+        id,
+        ownerToken,
+        ownerToken,
+      );
+    if (result.changes !== 1) return false;
+    this.#database
+      .query<void, [string, string, string]>(
+        `
+        INSERT INTO run_events(run_id, event_type, payload_json, created_at)
+        VALUES (?, 'plan.approved', ?, ?)
+      `,
+      )
+      .run(id, JSON.stringify(planReference), this.#clock());
+    return true;
+  }
+
+  #storedPlanReference(id: string, row: ApprovalRunRow): PlanReference | null {
+    return this.#readPinnedPlan(id, row)?.reference ?? null;
+  }
+
+  #readPinnedPlan(id: string, row: ApprovedPlanColumns): { plan: ApprovedPlan; reference: PlanReference } | null {
+    const planColumnsAreEmpty =
+      row.approvedPlanJson === null && row.approvedPlanDigest === null && row.approvedPlanVersion === null;
+    if (planColumnsAreEmpty) return null;
+    if (row.approvedPlanJson === null || row.approvedPlanDigest === null || row.approvedPlanVersion === null) {
+      throw new Error(`Run ${id} has partially populated approved-plan columns.`);
+    }
+    const plan = ApprovedPlanSchema.parse(JSON.parse(row.approvedPlanJson));
+    const reference = PlanReferenceSchema.parse({
+      digest: row.approvedPlanDigest,
+      version: row.approvedPlanVersion,
+    });
+    if (!samePlanReference(createPlanReference(plan), reference)) {
+      throw new Error(`Run ${id} has an approved-plan reference that does not match its plan.`);
+    }
+    return { plan, reference };
   }
 
   claimRun(id: string, ownerToken: string, leaseExpiresAt: string): boolean {

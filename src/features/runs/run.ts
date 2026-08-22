@@ -99,6 +99,8 @@ export const RunSchema = z.object({
   currentStageIndex: z.number().int().min(0),
   autoApprove: z.boolean(),
   implementationApproved: z.boolean(),
+  approvedPlan: ApprovedPlanSchema.nullable(),
+  approvedPlanReference: PlanReferenceSchema.nullable(),
   classification: TaskClassificationSchema.nullable(),
   route: RoutePlanSchema.nullable(),
   latestPacket: ContextPacketSchema.nullable(),

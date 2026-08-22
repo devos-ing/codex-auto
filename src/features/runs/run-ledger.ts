@@ -8,6 +8,7 @@ import type {
   RunEvent,
   StageAttempt,
 } from "./run.ts";
+import type { ApprovedPlan } from "../context/approved-plan.ts";
 import type { TaskClassification } from "../routing/classification.ts";
 import type { RoutePlan } from "../routing/route-policy.ts";
 
@@ -31,6 +32,7 @@ export type RunLedger = {
     latestPacket: ContextPacket | null,
   ): boolean;
   approveRun(id: string): void;
+  pinOwnedApprovedPlan(id: string, ownerToken: string, proposedPlan: ApprovedPlan): boolean;
   claimRun(id: string, ownerToken: string, leaseExpiresAt: string): boolean;
   releaseRun(id: string, ownerToken: string): void;
   renewClaim(id: string, ownerToken: string, leaseExpiresAt: string): boolean;
