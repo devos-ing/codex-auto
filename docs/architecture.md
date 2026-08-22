@@ -36,7 +36,7 @@ The CLI composition root wires Git worktrees, both SQLite ledgers, Auto and dire
 
 Task → classification packet → deterministic route → fresh stage processes → validated packets → SQLite ledger → status/explain output. Investigation is consumed by planning once; after approval, downstream stages receive the approved-plan projection and incremental target state only. A review packet with P0/P1/P2 findings moves the durable cursor back to implementation; the latest completed review is authoritative, and a clean or P3-only packet advances to completion.
 
-Approval persists an immutable v1 plan and its canonical SHA-256 reference in the shared global SQLite ledger through migration v4. Implementation reports cumulative, monotonic `completedStepIds`; stage attempt input records only compact context metadata while `context.assembled` events record the actual assembled projection.
+Approval persists an immutable v1 plan and its canonical SHA-256 reference in the shared global SQLite ledger through migration v4. Implementation reports cumulative, monotonic `completedStepIds`; stage attempt input and `context.assembled` events persist only compact context metadata (plan reference, serialized bytes, source count, included sections, and target stage). The assembled projection remains in memory, while the approved plan remains on the run record.
 
 Implementation receives workspace-write access. Classification, discovery, planning, escalation advice, and review are read-only. Sol xhigh is not present in the automatic policy.
 
