@@ -62,6 +62,8 @@ function validateEscalation(packet: z.infer<typeof ContextPacketCommonSchema>, c
 
 export const ContextPacketSchema = ContextPacketBaseSchema.superRefine(validateEscalation);
 
+export const PrePlanContextPacketSchema = ContextPacketCommonSchema.superRefine(validateEscalation);
+
 export const PlanContextPacketSchema = ContextPacketCommonSchema.extend({
   proposedPlan: ApprovedPlanSchema,
 }).superRefine(validateEscalation);

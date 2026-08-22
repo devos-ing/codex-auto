@@ -130,6 +130,18 @@ export class BenchmarkCoordinator {
         .listTrials(id)
         .filter((item) => item.status === "ready_for_evaluation")
         .sort((left, right) => left.orderIndex - right.orderIndex)) {
+        const peerVariant = trial.variant === "auto" ? "normal" : "auto";
+        const peer = this.#dependencies.ledger
+          .listTrials(id)
+          .find((item) => item.repetition === trial.repetition && item.variant === peerVariant);
+        if (peer === undefined || peer.status === "invalid") {
+          const reason =
+            peer === undefined
+              ? `Paired evaluation skipped because repetition ${trial.repetition} has no ${peerVariant} trial.`
+              : `Paired evaluation skipped because paired trial ${peer.id} is invalid.`;
+          this.#invalidateReadyTrial(trial, ownerToken, reason);
+          continue;
+        }
         await this.#evaluateTrial(initial, trial, ownerToken, controller.signal);
       }
       const trials = this.#dependencies.ledger.listTrials(id);
@@ -381,35 +393,39 @@ export class BenchmarkCoordinator {
         throw new Error(`Trial ownership lost: ${trial.id}`);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Benchmark evaluation failed.";
-      const completedAt = this.#clock();
-      const previous = trial.attempts.at(-1);
-      const attempt = BenchmarkAttemptSchema.parse({
-        id: previous?.id ?? this.#createAttemptId(),
-        worktreePath: previous?.worktreePath ?? null,
-        status: "invalid",
-        startedAt: previous?.startedAt ?? completedAt,
-        participantStartedAt: previous?.participantStartedAt ?? null,
-        completedAt,
-        error: message,
-        participantMetrics: trial.participantMetrics,
-        verification: trial.verification,
-        diffPatch: trial.diffPatch,
-        worktreeSetupMs: previous?.worktreeSetupMs ?? 0,
-        worktreeCleanupMs: previous?.worktreeCleanupMs ?? 0,
-        totalWallMs: previous?.totalWallMs ?? 0,
-        stageMetrics: previous?.stageMetrics ?? [],
-      });
-      if (
-        !this.#dependencies.ledger.invalidateTrial({
-          trialId: trial.id,
-          ownerToken,
-          attempt,
-          error: message,
-          completedAt,
-        })
-      )
-        throw new Error(`Trial ownership lost: ${trial.id}`);
+      this.#invalidateReadyTrial(trial, ownerToken, message);
     }
+  }
+
+  #invalidateReadyTrial(trial: BenchmarkTrial, ownerToken: string, error: string): void {
+    const completedAt = this.#clock();
+    const previous = trial.attempts.at(-1);
+    const attempt = BenchmarkAttemptSchema.parse({
+      id: previous?.id ?? this.#createAttemptId(),
+      worktreePath: previous?.worktreePath ?? null,
+      status: "invalid",
+      startedAt: previous?.startedAt ?? completedAt,
+      participantStartedAt: previous?.participantStartedAt ?? null,
+      completedAt,
+      error,
+      participantMetrics: trial.participantMetrics,
+      verification: trial.verification,
+      diffPatch: trial.diffPatch,
+      worktreeSetupMs: previous?.worktreeSetupMs ?? 0,
+      worktreeCleanupMs: previous?.worktreeCleanupMs ?? 0,
+      totalWallMs: previous?.totalWallMs ?? 0,
+      stageMetrics: previous?.stageMetrics ?? [],
+    });
+    if (
+      !this.#dependencies.ledger.invalidateTrial({
+        trialId: trial.id,
+        ownerToken,
+        attempt,
+        error,
+        completedAt,
+      })
+    )
+      throw new Error(`Trial ownership lost: ${trial.id}`);
   }
 
   #requireBenchmark(id: string): BenchmarkRun {

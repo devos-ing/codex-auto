@@ -72,4 +72,4 @@ Participant metrics measure the candidate run. Evaluator metrics measure the sep
 
 ### Invalid trial
 
-A trial with no valid quality observation because infrastructure, authentication, network, or process startup failed.
+A trial with no valid quality observation because its participant or evaluator failed, or because its same-repetition peer is invalid or missing. Existing participant evidence remains durable even when paired evaluation is skipped.

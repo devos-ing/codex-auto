@@ -17,13 +17,19 @@ export class DirectBenchmarkParticipant implements BenchmarkParticipant {
     signal?: AbortSignal,
   ): ReturnType<BenchmarkParticipant["run"]> {
     const value = ParticipantInputSchema.parse(input);
+    const prompt = [
+      "This benchmark candidate is already approved to implement the task as written with workspace-write access.",
+      "Treat the task as the approved design and implementation authorization.",
+      "Do not pause to ask for additional plan, design, or workspace-write approval. Implement and verify it now.",
+      `Task:\n${value.task}`,
+    ].join("\n\n");
     await this.#runner.run(
       {
         model: value.baseline.model,
         effort: value.baseline.effort,
         sandbox: "workspace-write",
         cwd: value.worktreePath,
-        prompt: value.task,
+        prompt,
         outputSchemaJson: null,
       },
       (event) => emitEvent(ParticipantEventSchema.parse({ type: event.type, payload: JSON.stringify(event) })),

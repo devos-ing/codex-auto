@@ -9,10 +9,10 @@ import {
   type StageExecutor,
 } from "../../features/orchestration/orchestrator.ts";
 import {
-  ContextPacketSchema,
   EscalationResolutionContextPacketSchema,
   ImplementationContextPacketSchema,
   PlanContextPacketSchema,
+  PrePlanContextPacketSchema,
   ReviewContextPacketSchema,
   type ContextPacket,
 } from "../../features/runs/run.ts";
@@ -52,6 +52,11 @@ const defaultModels: ModelConfig = {
 
 function packetSchemaFor(stage: StageKind): z.ZodType<ContextPacket> {
   switch (stage) {
+    case "classify":
+    case "grill":
+    case "investigate":
+    case "architecture":
+      return PrePlanContextPacketSchema;
     case "plan":
       return PlanContextPacketSchema;
     case "implement":
@@ -60,8 +65,6 @@ function packetSchemaFor(stage: StageKind): z.ZodType<ContextPacket> {
       return ReviewContextPacketSchema;
     case "resolve_escalation":
       return EscalationResolutionContextPacketSchema;
-    default:
-      return ContextPacketSchema;
   }
 }
 
