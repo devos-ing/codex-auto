@@ -4,10 +4,13 @@ import {
   ContextPacketSchema,
   EscalationSchema,
   EscalationResolutionContextPacketSchema,
+  EscalationResolutionStageResultSchema,
   ImplementationContextPacketSchema,
+  ImplementationStageResultSchema,
   PlanContextPacketSchema,
   PrePlanContextPacketSchema,
   ReviewContextPacketSchema,
+  ReviewStageResultSchema,
 } from "../../src/features/runs/run.ts";
 import {
   ContextAssemblyMetricsSchema,
@@ -186,6 +189,14 @@ describe("Codex stage executor", () => {
     expect(EscalationResolutionContextPacketSchema.parse({ ...completedPacket, planReference })).toMatchObject({
       planReference,
     });
+  });
+
+  test("rejects model-supplied plan references from downstream stage results", () => {
+    expect(() =>
+      ImplementationStageResultSchema.parse({ ...completedPacket, planReference, implementationResult }),
+    ).toThrow();
+    expect(() => ReviewStageResultSchema.parse({ ...completedPacket, planReference, reviewFindings: [] })).toThrow();
+    expect(() => EscalationResolutionStageResultSchema.parse({ ...completedPacket, planReference })).toThrow();
   });
 
   test("rejects duplicate review finding IDs", () => {
@@ -451,7 +462,7 @@ describe("Codex stage executor", () => {
     expect(events).toEqual(["run-001:thread.started"]);
   });
 
-  test("injects the selected skill, workspace access, and authoritative plan reference into implementation", async () => {
+  test("attaches the authoritative plan reference after model output", async () => {
     const requests: CodexProcessRequest[] = [];
     const runner: CodexProcessRunner = {
       run: async (request) => {
@@ -465,7 +476,6 @@ describe("Codex stage executor", () => {
             openQuestions: [],
             artifacts: ["src/invitations.ts"],
             escalation: null,
-            planReference,
             implementationResult,
           }),
         };
@@ -473,7 +483,7 @@ describe("Codex stage executor", () => {
     };
     const executor = new CodexStageExecutor(runner);
 
-    await executor.execute({
+    const packet = await executor.execute({
       runId: "run-002",
       task: "add team invitations",
       repoPath: "/workspace/product",
@@ -511,10 +521,12 @@ describe("Codex stage executor", () => {
     });
     expect(requests[0]?.prompt).toContain("$tdd");
     expect(requests[0]?.prompt).toContain("Do not silently redesign");
-    expect(requests[0]?.prompt).toContain(`Pinned Plan Reference: ${JSON.stringify(planReference)}`);
-    expect(requests[0]?.prompt).toContain(
-      "Copy this exact Pinned Plan Reference into planReference in the Context Packet. Do not compute or replace its digest.",
-    );
+    expect(requests[0]?.prompt).not.toContain("Pinned Plan Reference:");
+    expect(requests[0]?.prompt).not.toContain("Copy this exact Pinned Plan Reference");
+    const modelSchema = RootObjectJsonSchema.parse(JSON.parse(requests[0]?.outputSchemaJson ?? "{}"));
+    expect(Object.keys(modelSchema.properties)).not.toContain("planReference");
+    expect(modelSchema.required).not.toContain("planReference");
+    expect(packet.planReference).toEqual(planReference);
   });
 
   test("requires structured findings from review stages", async () => {
@@ -531,7 +543,6 @@ describe("Codex stage executor", () => {
             openQuestions: [],
             artifacts: [],
             escalation: null,
-            planReference,
             reviewFindings: [
               {
                 id: "team-membership-check-missing",
@@ -610,7 +621,6 @@ describe("Codex stage executor", () => {
             openQuestions: [],
             artifacts: ["src/invitations.ts"],
             escalation: null,
-            planReference,
             implementationResult,
           }),
         };
@@ -730,7 +740,6 @@ describe("Codex stage executor", () => {
         return {
           finalOutput: JSON.stringify({
             ...completedPacket,
-            planReference,
             implementationResult,
           }),
         };
@@ -790,8 +799,9 @@ describe("Codex stage executor", () => {
     expect(requests[1]?.prompt.split(finding.requiredChange)).toHaveLength(2);
     expect(requests[1]?.prompt).toContain("Implementation output must report cumulative completedStepIds");
     expect(requests[1]?.prompt).not.toContain("Prior Context Packets");
-    expect(JSON.parse(requests[1]?.outputSchemaJson ?? "{}")).toMatchObject({
-      required: expect.arrayContaining(["planReference", "implementationResult"]),
-    });
+    const modelSchema = RootObjectJsonSchema.parse(JSON.parse(requests[1]?.outputSchemaJson ?? "{}"));
+    expect(modelSchema.required).toContain("implementationResult");
+    expect(modelSchema.required).not.toContain("planReference");
+    expect(Object.keys(modelSchema.properties)).not.toContain("planReference");
   });
 });

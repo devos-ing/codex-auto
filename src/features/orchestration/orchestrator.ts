@@ -18,9 +18,13 @@ import type { RunLedger } from "../runs/run-ledger.ts";
 import {
   ContextPacketSchema,
   EscalationResolutionContextPacketSchema,
+  EscalationResolutionStageResultSchema,
   ImplementationContextPacketSchema,
+  ImplementationStageResultSchema,
   PlanContextPacketSchema,
+  PrePlanContextPacketSchema,
   ReviewContextPacketSchema,
+  ReviewStageResultSchema,
   RunSchema,
   type ContextPacket,
   type Escalation,
@@ -82,11 +86,6 @@ export function stageMethodologyInstruction(request: StageExecutionRequest): str
       ? "No methodology skill is selected for this stage."
       : `Use the $${request.stage.skill} skill for this stage. Auto owns routing; the skill owns methodology.`,
   ];
-  if (request.stageContext !== null && request.stageContext.targetStage !== "plan") {
-    instructions.push(
-      "Copy this exact Pinned Plan Reference into planReference in the Context Packet. Do not compute or replace its digest.",
-    );
-  }
   if (request.stage.kind === "plan") {
     instructions.push(
       "Planning is output-only, and the read-only sandbox is expected. Synthesize the Proposed Plan and return it in the required Context Packet.",
@@ -157,6 +156,54 @@ function packetSchemaFor(stage: StageKind): z.ZodType<ContextPacket> {
       return EscalationResolutionContextPacketSchema;
     default:
       return ContextPacketSchema;
+  }
+}
+
+export function stageModelOutputSchema(stage: StageKind): z.ZodType<ContextPacket> {
+  switch (stage) {
+    case "classify":
+    case "grill":
+    case "investigate":
+    case "architecture":
+      return PrePlanContextPacketSchema;
+    case "plan":
+      return PlanContextPacketSchema;
+    case "implement":
+      return ImplementationStageResultSchema;
+    case "review":
+      return ReviewStageResultSchema;
+    case "resolve_escalation":
+      return EscalationResolutionStageResultSchema;
+  }
+}
+
+function authoritativePlanReference(request: StageExecutionRequest): PlanReference {
+  if (request.stageContext === null || request.stageContext.targetStage === "plan") {
+    throw new Error(`Stage ${request.stage.kind} has no authoritative plan reference.`);
+  }
+  return request.stageContext.planReference;
+}
+
+export function completeStageOutput(request: StageExecutionRequest, packet: ContextPacket): ContextPacket {
+  const modelOutput = stageModelOutputSchema(request.stage.kind).parse(packet);
+  switch (request.stage.kind) {
+    case "implement":
+      return ImplementationContextPacketSchema.parse({
+        ...modelOutput,
+        planReference: authoritativePlanReference(request),
+      });
+    case "review":
+      return ReviewContextPacketSchema.parse({
+        ...modelOutput,
+        planReference: authoritativePlanReference(request),
+      });
+    case "resolve_escalation":
+      return EscalationResolutionContextPacketSchema.parse({
+        ...modelOutput,
+        planReference: authoritativePlanReference(request),
+      });
+    default:
+      return modelOutput;
   }
 }
 

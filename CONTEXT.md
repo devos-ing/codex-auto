@@ -28,7 +28,7 @@ The immutable version-1 proposed-plan snapshot pinned to a run at approval. It i
 
 ### Plan Reference
 
-The approved-plan version and its `sha256:` canonical-JSON digest. Downstream context and results use it to prove that they refer to the pinned plan.
+The approved-plan version and its `sha256:` canonical-JSON digest. Downstream context carries it; orchestration attaches that authoritative value to parsed model results so durable packets prove that they refer to the pinned plan.
 
 ### Stage Context
 

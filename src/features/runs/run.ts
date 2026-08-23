@@ -68,29 +68,51 @@ export const PlanContextPacketSchema = ContextPacketCommonSchema.extend({
   proposedPlan: ApprovedPlanSchema,
 }).superRefine(validateEscalation);
 
+const ImplementationResultFields = {
+  implementationResult: ImplementationResultSchema,
+};
+
+export const ImplementationStageResultSchema =
+  ContextPacketCommonSchema.extend(ImplementationResultFields).superRefine(validateEscalation);
+
 export const ImplementationContextPacketSchema = ContextPacketCommonSchema.extend({
   planReference: PlanReferenceSchema,
-  implementationResult: ImplementationResultSchema,
+  ...ImplementationResultFields,
 }).superRefine(validateEscalation);
+
+const ReviewResultFields = {
+  reviewFindings: z.array(ReviewFindingSchema),
+};
+
+function validateReviewFindingIds(
+  packet: { reviewFindings: z.infer<typeof ReviewFindingSchema>[] },
+  context: z.RefinementCtx,
+): void {
+  const ids = new Set<string>();
+  for (const [index, finding] of packet.reviewFindings.entries()) {
+    if (ids.has(finding.id)) {
+      context.addIssue({
+        code: "custom",
+        path: ["reviewFindings", index, "id"],
+        message: `Review finding ID must be unique: ${finding.id}`,
+      });
+    }
+    ids.add(finding.id);
+  }
+}
+
+export const ReviewStageResultSchema = ContextPacketCommonSchema.extend(ReviewResultFields)
+  .superRefine(validateEscalation)
+  .superRefine(validateReviewFindingIds);
 
 export const ReviewContextPacketSchema = ContextPacketCommonSchema.extend({
   planReference: PlanReferenceSchema,
-  reviewFindings: z.array(ReviewFindingSchema),
+  ...ReviewResultFields,
 })
   .superRefine(validateEscalation)
-  .superRefine((packet, context) => {
-    const ids = new Set<string>();
-    for (const [index, finding] of packet.reviewFindings.entries()) {
-      if (ids.has(finding.id)) {
-        context.addIssue({
-          code: "custom",
-          path: ["reviewFindings", index, "id"],
-          message: `Review finding ID must be unique: ${finding.id}`,
-        });
-      }
-      ids.add(finding.id);
-    }
-  });
+  .superRefine(validateReviewFindingIds);
+
+export const EscalationResolutionStageResultSchema = ContextPacketCommonSchema.superRefine(validateEscalation);
 
 export const EscalationResolutionContextPacketSchema = ContextPacketCommonSchema.extend({
   planReference: PlanReferenceSchema,

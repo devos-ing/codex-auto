@@ -3,22 +3,17 @@ import { serializeApprovedPlan } from "../../features/context/approved-plan.ts";
 import type { StageContext } from "../../features/context/stage-context.ts";
 import {
   ClassificationRequestSchema,
+  completeStageOutput,
   StageExecutionRequestSchema,
   stageMethodologyInstruction,
+  stageModelOutputSchema,
   type ClassificationRequest,
   type StageExecutionRequest,
   type StageExecutor,
 } from "../../features/orchestration/orchestrator.ts";
-import {
-  EscalationResolutionContextPacketSchema,
-  ImplementationContextPacketSchema,
-  PlanContextPacketSchema,
-  PrePlanContextPacketSchema,
-  ReviewContextPacketSchema,
-  type ContextPacket,
-} from "../../features/runs/run.ts";
+import type { ContextPacket } from "../../features/runs/run.ts";
 import { TaskClassificationSchema, type TaskClassification } from "../../features/routing/classification.ts";
-import { classifierStage, type StageKind } from "../../features/routing/route-policy.ts";
+import { classifierStage } from "../../features/routing/route-policy.ts";
 import {
   CodexProcessRequestSchema,
   CodexProcessResultSchema,
@@ -51,36 +46,16 @@ const defaultModels: ModelConfig = {
   sol: "gpt-5.6-sol",
 };
 
-function packetSchemaFor(stage: StageKind): z.ZodType<ContextPacket> {
-  switch (stage) {
-    case "classify":
-    case "grill":
-    case "investigate":
-    case "architecture":
-      return PrePlanContextPacketSchema;
-    case "plan":
-      return PlanContextPacketSchema;
-    case "implement":
-      return ImplementationContextPacketSchema;
-    case "review":
-      return ReviewContextPacketSchema;
-    case "resolve_escalation":
-      return EscalationResolutionContextPacketSchema;
-  }
-}
-
 function renderContext(context: StageContext | null): {
-  planReference: string | null;
   plan: string | null;
   incremental: string;
 } {
-  if (context === null) return { planReference: null, plan: null, incremental: "null" };
+  if (context === null) return { plan: null, incremental: "null" };
   switch (context.targetStage) {
     case "plan":
-      return { planReference: null, plan: null, incremental: JSON.stringify(context.investigation) };
+      return { plan: null, incremental: JSON.stringify(context.investigation) };
     case "implement":
       return {
-        planReference: JSON.stringify(context.planReference),
         plan: serializeApprovedPlan(context.approvedPlan),
         incremental: JSON.stringify({
           openStepIds: context.openStepIds,
@@ -90,7 +65,6 @@ function renderContext(context: StageContext | null): {
       };
     case "review":
       return {
-        planReference: JSON.stringify(context.planReference),
         plan: JSON.stringify(context.plan),
         incremental: JSON.stringify({
           implementation: context.implementation,
@@ -99,7 +73,6 @@ function renderContext(context: StageContext | null): {
       };
     case "resolve_escalation":
       return {
-        planReference: JSON.stringify(context.planReference),
         plan: serializeApprovedPlan(context.approvedPlan),
         incremental: JSON.stringify({
           affectedStepId: context.affectedStepId,
@@ -157,7 +130,6 @@ export class CodexStageExecutor implements StageExecutor {
     const prompt = [
       "Codex Auto structured stage execution v1.",
       `Task: ${value.task}`,
-      ...(context.planReference === null ? [] : [`Pinned Plan Reference: ${context.planReference}`]),
       ...(context.plan === null ? [] : [`Approved Plan Context: ${context.plan}`]),
       `Incremental Context: ${context.incremental}`,
       `Stage Instruction: Execute ${value.stage.kind}.`,
@@ -165,7 +137,7 @@ export class CodexStageExecutor implements StageExecutor {
       "Do not silently redesign the approved contract. If repository evidence contradicts it, return an escalation packet with the evidence and decision required.",
       "Return only the required Context Packet.",
     ].join("\n\n");
-    const outputSchema = packetSchemaFor(value.stage.kind);
+    const outputSchema = stageModelOutputSchema(value.stage.kind);
     const processRequest = CodexProcessRequestSchema.parse({
       model: this.#models[value.stage.modelRole],
       effort: value.stage.effort,
@@ -177,6 +149,6 @@ export class CodexStageExecutor implements StageExecutor {
     const result = CodexProcessResultSchema.parse(
       await this.#runner.run(processRequest, (event) => this.#eventSink(value.runId, event), signal),
     );
-    return outputSchema.parse(JSON.parse(result.finalOutput));
+    return completeStageOutput(value, outputSchema.parse(JSON.parse(result.finalOutput)));
   }
 }
